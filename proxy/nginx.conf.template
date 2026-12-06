@@ -35,16 +35,20 @@ http {
             proxy_ssl_server_name on;
             proxy_ssl_protocols TLSv1.2 TLSv1.3;
             proxy_http_version 1.1;
+            proxy_read_timeout 600s;
+            proxy_send_timeout 600s;
         }
 
         location /asicloud/ {
-            proxy_pass https://inference.asicloud.cudos.org/v1/;
+            proxy_pass https://llm.a.singularitycompute.com/v1/;
             proxy_set_header Authorization "Bearer ${ASI_API_KEY}";
-            proxy_set_header Host inference.asicloud.cudos.org;
+            proxy_set_header Host llm.a.singularitycompute.com;
             proxy_set_header Content-Type $content_type;
             proxy_ssl_server_name on;
             proxy_ssl_protocols TLSv1.2 TLSv1.3;
             proxy_http_version 1.1;
+            proxy_read_timeout 600s;
+            proxy_send_timeout 600s;
         }
 
         location /openai/ {
@@ -55,6 +59,8 @@ http {
             proxy_ssl_server_name on;
             proxy_ssl_protocols TLSv1.2 TLSv1.3;
             proxy_http_version 1.1;
+            proxy_read_timeout 600s;
+            proxy_send_timeout 600s;
         }
 
         location /asione/ {
@@ -65,6 +71,8 @@ http {
             proxy_ssl_server_name on;
             proxy_ssl_protocols TLSv1.2 TLSv1.3;
             proxy_http_version 1.1;
+            proxy_read_timeout 600s;
+            proxy_send_timeout 600s;
         }
 
         location /openaiapi/ {
@@ -74,6 +82,8 @@ http {
             proxy_ssl_server_name on;
             proxy_ssl_protocols TLSv1.2 TLSv1.3;
             proxy_http_version 1.1;
+            proxy_read_timeout 600s;
+            proxy_send_timeout 600s;
         }
 
         # OpenClaw Gateway: inject Bearer token, upstream is set at container
@@ -97,6 +107,8 @@ http {
             proxy_ssl_server_name on;
             proxy_ssl_protocols TLSv1.2 TLSv1.3;
             proxy_http_version 1.1;
+            proxy_read_timeout 600s;
+            proxy_send_timeout 600s;
         }
 
         # Telegram: rewrite URL to inject bot token in path.
@@ -109,6 +121,18 @@ http {
             proxy_ssl_server_name on;
             proxy_ssl_protocols TLSv1.2 TLSv1.3;
             proxy_http_version 1.1;
+        }
+
+        # Telegram file downloads: Telegram serves uploaded files from
+        # /file/bot<TOKEN>/<path>, not /bot<TOKEN>/<path>, so media needs its own.
+        location /telegram-file/ {
+            rewrite ^/telegram-file/(.*)$ /file/bot${TG_BOT_TOKEN}/$1 break;
+            proxy_pass https://api.telegram.org;
+            proxy_set_header Host api.telegram.org;
+            proxy_ssl_server_name on;
+            proxy_ssl_protocols TLSv1.2 TLSv1.3;
+            proxy_http_version 1.1;
+            proxy_max_temp_file_size 0;
         }
 
         # Mattermost: inject Bearer token header (HTTP + WebSocket).
@@ -153,6 +177,14 @@ http {
         # Auth secret verification — agent sends candidate token, proxy compares.
         # After envsubst, ${OMEGA_AUTH_SECRET} becomes the literal secret.
         set $auth_secret_value "${OMEGA_AUTH_SECRET}";
+
+        location ~ ^/auth/(state|bind|group/(authorize|revoke))$ {
+            allow 127.0.0.1;
+            allow ::1;
+            deny all;
+            client_max_body_size 8k;
+            proxy_pass http://unix:/opt/nginx/auth-state.sock;
+        }
 
         location = /auth/status {
             default_type application/json;
