@@ -131,6 +131,9 @@ RUN apt-get update \
       poppler-utils \
       util-linux \
       curl \
+ && apt-get satisfy -y --no-install-recommends \
+      'libzstd1 (>= 1.5.4+dfsg2-5+deb12u1)' \
+      'zlib1g (>= 1:1.2.13.dfsg-1+deb12u1)' \
  && if [ "$(dpkg --print-architecture)" = amd64 ]; then \
       apt-get satisfy -y --no-install-recommends \
         'nginx (>= 1.22.1-9+deb12u11)' \
