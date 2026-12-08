@@ -169,3 +169,41 @@ def test_request_matches_a_result_whose_call_id_is_not_a_string():
                         llmToolCallResponseMessage("tool", 7, "PIN-SUCCESS"),
                         llmRequestMessage("user", "next")])
     assert [content for _, content in _tool_results(request)] == ["PIN-SUCCESS"]
+
+
+def test_request_messages_preserve_multiline_and_literal_tokens():
+    user_text = "alpha_newline_beta _quote_ _apostrophe_"
+    tool_output = 'Line 1 with "double" and \'single\'\nLine 2: _newline_ _quote_ _apostrophe_'
+    call = _call("call_a", "read-file", filename="/tmp/note.txt")
+    request = llmRequest(
+        llmRequestMessage("system", f"System\n{tool_output}"),
+        [
+            llmRequestMessage("user", user_text),
+            llmToolCallMessage("assistant", [call], "[TOOL CALL]"),
+            llmToolCallResponseMessage("tool", "call_a", f"SUCCESS, RETURN: {tool_output}"),
+        ],
+        100,
+        "medium",
+        [_tool("send", "content")],
+    )
+    assert request.messages[0].content == f"System\n{tool_output}"
+    assert request.messages[1].content == user_text
+    assert request.messages[3].content == f"SUCCESS, RETURN: {tool_output}"
+
+
+def test_tool_call_sexpr_preserves_multiline_and_literal_tokens():
+    tool = _tool("send", "content")
+    payload = 'alpha_newline_beta _quote_ _apostrophe_\nLine 2 "double" and \'single\''
+    call = _call("call#0", "send", content=payload)
+    call.set_tool(tool)
+    response = providers._validate_response(
+        LLMRequest().add_tool(tool), LLMResponse().add_tool_call(call))
+    sexpr = llmResponseToSExpr(response)
+    assert len(response.calls) == 1
+    assert response.calls[0].error is None
+    assert sexpr == f"({llmToolCallToSExpr(call)})"
+    assert "_newline_" in sexpr
+    assert "_quote_" in sexpr
+    assert "_apostrophe_" in sexpr
+    assert '\\"double\\"' in sexpr
+    assert "'single'" in sexpr

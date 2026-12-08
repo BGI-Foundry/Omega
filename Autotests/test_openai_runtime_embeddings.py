@@ -118,5 +118,5 @@ def test_runtime_embedding_failure_logs_the_provider_error(monkeypatch):
 def test_memory_metta_routes_openai_embeddings_to_rag_wrapper():
     memory_metta = MEMORY_METTA_PATH.read_text(encoding="utf-8")
 
-    assert "(py-call (rag.cloud_embed (string-safe $str)))" in memory_metta
+    assert "(py-call (rag.cloud_embed $str))" in memory_metta
     assert "useGPTEmbedding" not in memory_metta

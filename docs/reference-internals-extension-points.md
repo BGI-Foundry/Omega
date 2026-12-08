@@ -55,8 +55,8 @@ In `src/memory.metta`, the `embed` function dispatches on `embeddingprovider`:
 ```metta
 (= (embed $str)
    (if (== (embeddingprovider) Local)
-       (py-call (lib_llm_ext.useLocalEmbedding (string-safe $str)))
-       (py-call (rag.cloud_embed (string-safe $str)))))
+       (py-call (lib_llm_ext.useLocalEmbedding $str))
+       (py-call (rag.cloud_embed $str))))
 ```
 
 Any value other than `Local` is a provider id: the remote branch posts

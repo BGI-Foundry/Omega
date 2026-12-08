@@ -23,3 +23,7 @@
 !(test (swrite a) "a")
 !(test (swrite "a") "\"a\"")
 !(test (swrite (a b)) "(a b)")
+!(test (contains-text
+         (swrite ("2026-07-30 12:00:00" (newline) "HUMAN_MESSAGE: " "alpha_newline_beta _quote_ _apostrophe_" (newline)))
+         "alpha_newline_beta _quote_ _apostrophe_")
+       True)
