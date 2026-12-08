@@ -18,7 +18,7 @@ Execute a shell command and return what it prints to standard output and standar
 - `cmd` — the command line. `shell/2` passes it unchanged to `sh -c` and does not check it for apostrophes.
 
 ### Returns
-On exit status 0, the tool returns stdout and stderr together, including an empty string for a silent command. Status 124 or 137 returns `timeout_error`, even if the command explicitly exits with that code. The tool also returns `timeout_error` if the monitored process is killed by a signal. Other nonzero exit codes produce a tool error with the status and captured output.
+On exit status 0, the tool returns stdout and stderr together, including an empty string for a silent command. Status 124 or 137 returns `timeout_error`, even if the command explicitly exits with that code. The tool also returns `timeout_error` if the monitored process is killed by a signal. Other nonzero exit codes produce a tool error with the status and the last 2048 characters of combined stdout and stderr. The message includes `[earlier output truncated]` when it omits earlier output.
 
 ### Examples
 ```metta

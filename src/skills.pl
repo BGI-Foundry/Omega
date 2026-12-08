@@ -35,7 +35,12 @@ shell(Cmd, Out) :-
     ; Status = killed(_) -> Out = timeout_error
     ; Status = exit(Code), Code =\= 0 ->
         format(string(Header), 'Shell exited with status ~d', [Code]),
+        TailLimit = 2048,
+        string_length(Text, Length),
         ( Text == "" -> Message = Header
+        ; Length > TailLimit ->
+            sub_string(Text, _, TailLimit, 0, Tail),
+            atomics_to_string([Header, "[earlier output truncated]", Tail], "\n", Message)
         ; atomics_to_string([Header, Text], "\n", Message)
         ),
         throw(error(shell, Message))

@@ -78,6 +78,10 @@
 !(test (catch (shell "exit 7")) (Error shell "Shell exited with status 7"))
 !(test (catch (shell "printf 'missing argument' >&2; exit 2"))
        (Error shell "Shell exited with status 2\nmissing argument"))
+!(test (let $tail (shell "printf '%2044sTAIL' ''")
+         (== (catch (shell "printf 'BEGIN%2044sTAIL' '' >&2; exit 7"))
+             (Error shell (strings-concat ("Shell exited with status 7\n[earlier output truncated]\n" $tail)))))
+       True)
 !(test (progn
          (change-state! &error ())
          (let $rc (catch (shell "curl -s -H "))
