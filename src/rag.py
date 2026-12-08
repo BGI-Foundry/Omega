@@ -59,12 +59,6 @@ def _file_hash(filepath):
     return hashlib.md5(open(filepath, "rb").read()).hexdigest()
 
 
-def _decode_metta(s):
-    return (s.replace("_quote_", '"')
-             .replace("_newline_", "\n")
-             .replace("_apostrophe_", "'"))
-
-
 # --- Chunking ------------------------------------------------------------
 
 def _cut_to_limit(text, breadcrumb):
