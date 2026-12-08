@@ -226,6 +226,38 @@ def test_a_timeout_is_attempted_once(llm, monkeypatch):
     assert len(calls) == 1
 
 
+@pytest.mark.parametrize("explicit_cancel", [True, False], ids=["irc-cancel", "deadline"])
+def test_retry_after_is_interrupted_by_the_owning_task(llm, providers, monkeypatch, explicit_cancel):
+    clock = [100]
+    monkeypatch.setattr(providers, "monotonic", lambda: clock[0])
+    task = providers.AutonomousTask(3)
+    waits = []
+
+    def wait(seconds):
+        waits.append(seconds)
+        if explicit_cancel:
+            task.cancel_event.set()
+        else:
+            clock[0] += seconds
+        return task.cancel_event.is_set()
+
+    monkeypatch.setattr(task.cancel_event, "wait", wait)
+    call, calls = _counting_call([_retry_after_error(503, "10")])
+    with pytest.raises(llm.TaskCancelled):
+        llm._retrying(call, "OpenRouter", task)
+    assert waits == [3]
+    assert calls == [1]
+
+
+def test_cancelled_task_does_not_start_a_provider_attempt(llm, providers):
+    task = providers.AutonomousTask(0)
+    task.cancel_event.set()
+    call, calls = _counting_call([])
+    with pytest.raises(llm.TaskCancelled):
+        llm._retrying(call, "OpenAI", task)
+    assert calls == []
+
+
 def test_transient_failures_stop_at_the_attempt_limit(llm, monkeypatch):
     monkeypatch.setattr(llm.time, "sleep", lambda seconds: None)
     call, calls = _counting_call([_gateway_error(503)] * 5)
@@ -348,9 +380,12 @@ def second_timeout_response(providers):
 
 def test_only_the_first_timeout_of_a_run_is_reported(llm, providers):
     provider = _scripted_provider(llm, [_gateway_error(504)])
-    assert _is_timeout_notice(provider.chat(_prompt(providers)))
-    assert provider.chat(_prompt(providers)) == second_timeout_response(providers)
-    assert provider.chat(_prompt(providers)) == second_timeout_response(providers)
+    first = provider.chat(_prompt(providers))
+    assert _is_timeout_notice(first)
+    assert providers.llmTurnEnded(first)
+    following = provider.chat(_prompt(providers))
+    assert following == second_timeout_response(providers)
+    assert providers.llmTurnEnded(following)
 
 
 def test_a_successful_answer_starts_a_new_run(llm, providers):

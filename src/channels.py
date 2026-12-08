@@ -24,13 +24,20 @@ def _authenticated_export_principal() -> str | None:
 
 
 def handle_control_message(message: str) -> bool:
-    from src.memory_export import handle_export_command, is_export_command
+    from src.memory_export import is_export_command
 
     _, separator, command = message.rpartition(": ")
     if not separator:
         command = message
     if not is_export_command(command):
         return False
+
+    dispatch_export_command(command)
+    return True
+
+
+def dispatch_export_command(command):
+    from src.memory_export import handle_export_command
 
     try:
         authenticated_principal = _authenticated_export_principal()
@@ -44,7 +51,6 @@ def handle_control_message(message: str) -> bool:
             _commchannel.send(reply)
         except Exception as exc:
             logger.exception("Failed to deliver control-message response: %s", exc)
-    return True
 
 
 class CommChannel:
@@ -96,10 +102,22 @@ def commChannelStart(commchannel):
 def commChannelReceive():
     """Receive message from selected communication channel"""
     global _commchannel
+    receive_task_input = getattr(_commchannel, "receive_task_input", None)
+    if receive_task_input is not None:
+        return receive_task_input()
     messages = _commchannel.receive().split(" | ")
     return " | ".join(
         message for message in messages if not handle_control_message(message)
     )
+
+def commChannelTaskAge():
+    age = getattr(_commchannel, "task_age", None)
+    return age() if age else 0
+
+
+def commChannelTaskCancelEvent():
+    return getattr(_commchannel, "task_cancel_event", None)
+
 
 def commChannelSend(message):
     """Send message via selected communication channel"""

@@ -2,6 +2,8 @@
 
 # Turns the agent keeps running after a new human message before idling (seconds) 
 maxNewInputLoops: 50
+# Wall-clock deadline per user task in seconds (0 disables it).
+taskTimeoutSeconds: 0
 # Extra turns granted on each scheduled wake-up
 maxWakeLoops: 1
 # Delay between loop iterations (seconds)

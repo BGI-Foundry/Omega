@@ -4,6 +4,9 @@
 (= (llmProviderChat $request)
      (py-call (providers.llmProviderChat $request)))
 
+(= (llmProviderChat $request $task)
+   (py-call (providers.llmProviderChat $request $task)))
+
 ;Notice text for the user if the provider reply is the output limit marker, otherwise ""
 (= (llmLimitNotice $response)
    (py-call (lib_llm_ext.llmLimitNotice $response)))

@@ -169,3 +169,75 @@ def test_request_matches_a_result_whose_call_id_is_not_a_string():
                         llmToolCallResponseMessage("tool", 7, "PIN-SUCCESS"),
                         llmRequestMessage("user", "next")])
     assert [content for _, content in _tool_results(request)] == ["PIN-SUCCESS"]
+
+
+def test_tool_history_evicts_whole_turns_and_delivers_latest_batch():
+    def turn(callid):
+        call = _call(callid, "read-file", filename="note.txt")
+        return [llmRequestMessage("user", "continue"),
+                llmToolCallMessage("assistant", [call], "[TOOL CALL]"),
+                llmToolCallResponseMessage("tool", callid, f"result {callid}")]
+
+    first, second, third = (turn(id_) for id_ in ("a", "b", "c"))
+    history = first + second + third
+    budget = sum(len(repr(message)) for message in second + third)
+    assert retainToolHistory(history, budget) == second + third
+    assert retainToolHistory(history, 0) == third
+
+
+def test_repeat_guard_tracks_effective_arguments_across_autonomous_turns():
+    def response(name, value, turn):
+        tool = _tool(name, "value")
+        call = _call(str(turn), name, value=value, extra=str(turn))
+        call.set_tool(tool)
+        return LLMResponse().add_tool_call(call)
+
+    task = AutonomousTask(0)
+    for turn in range(3):
+        assert task.repeated_tool(response("read-file", "note", turn)) == ""
+        assert task.repeated_tool(response("shell", "date", turn)) == ""
+    assert task.repeated_tool(response("read-file", "note", 3)) == "read-file"
+    assert task.repeated_tool(response("pin", "finished reading", 4)) == ""
+    assert task.repeated_tool(response("read-file", "note", 5)) == ""
+
+
+def test_repeat_guard_allows_policy_checks_during_work_on_different_files():
+    task = AutonomousTask(0)
+    policy, read = _tool("get-io-policy"), _tool("read-file", "filename")
+    for i in range(8):
+        for tool, args in [(policy, {}), (read, {"filename": f"notes-{i}.txt"})]:
+            call = _call(str(i), tool.name, **args)
+            call.set_tool(tool)
+            assert not task.repeated_tool(LLMResponse().add_tool_call(call))
+
+
+def test_repeat_guard_compares_entire_batch():
+    task = AutonomousTask(0)
+    read = _tool("read-file", "filename")
+    for i, name in enumerate(["one", "two", "three", "four", "four", "four", "four"]):
+        batch = LLMResponse()
+        for file in ("index", name):
+            call = _call(f"{i}-{file}", read.name, filename=file)
+            call.set_tool(read)
+            batch.add_tool_call(call)
+        assert bool(task.repeated_tool(batch)) == (i == 6)
+
+
+def test_task_deadline_uses_elapsed_time(monkeypatch):
+    monkeypatch.setattr(providers, "monotonic", lambda: 100)
+    task = AutonomousTask(3)
+    queued = AutonomousTask(3, queued_seconds=3)
+    assert queued.expired()
+    unlimited = AutonomousTask(0)
+    assert not task.expired()
+    monkeypatch.setattr(providers, "monotonic", lambda: 103)
+    assert task.expired()
+    assert not unlimited.expired()
+
+
+def test_only_announced_token_limit_ends_the_task():
+    response = LLMResponse()
+    response.output_limit_reached = True
+    assert not llmTurnEnded(response)
+    response.limit_notice = "output limit"
+    assert llmTurnEnded(response)

@@ -1,9 +1,14 @@
-import config
-import logging
-from typing import List
 import json
+import logging
+from collections import deque
+from threading import Event
+from time import monotonic
+from typing import List
+
+import config
 
 logger = logging.getLogger(__name__)
+LLM_OUTPUT_LIMIT_MARKER = "LLM_MAX_OUTPUT_TOKENS_REACHED"
 
 _llmProviderRegistry = {}
 
@@ -136,6 +141,7 @@ class LLMToolCallMessage(LLMMessage):
 class LLMRequest:
 
     def __init__(self):
+        self.task = None
         self.messages: [LLMMessage] = []
         self.max_tokens = config.config_get_by_key("maxOutputToken")
         self.reasoning_mode = config.config_get_by_key("reasoningMode")
@@ -185,12 +191,16 @@ class LLMResponse:
     def __init__(self):
         self.calls: List[LLMToolCall] = []
         self.error = None
+        self.timed_out = False
         self.output_limit_reached = False
         self.limit_notice = ""
 
     def add_tool_call(self, call: LLMToolCall):
         self.calls.append(call)
         return self
+
+    def exhausted_without_usable_call(self):
+        return self.output_limit_reached and all(call.is_error() for call in self.calls)
 
     def with_error(self, error: str):
         self.error = error
@@ -244,12 +254,15 @@ def llmProviderStart(provider):
         raise RuntimeError(error)
     _llmprovider.start()
 
-def llmProviderChat(request):
+def llmProviderChat(request, task=None):
     """Chat via selected LLM provider"""
     global _llmprovider
     try:
-        response = _llmprovider.chat(request)
-        return _validate_response(request, response)
+        request.task = task
+        response = _validate_response(request, _llmprovider.chat(request))
+        if task is not None and response.exhausted_without_usable_call():
+            response.limit_notice = LLM_OUTPUT_LIMIT_MARKER if task.user_task else ""
+        return response
     except Exception:
         logger.exception("Exception while getting LLM response")
         return LLMResponse()
@@ -361,3 +374,82 @@ def llmResponseToSExpr(response: LLMResponse) -> str:
         for call in response.calls:
             sexpr = sexpr + llmToolCallToSExpr(call)
         return sexpr + ")"
+
+
+def retainToolHistory(messages, budget):
+    """Keep whole recent turns; always deliver the newest tool batch once."""
+    start = len(messages)
+    used = 0
+    found_turn = False
+    for i in range(len(messages) - 1, -1, -1):
+        message = messages[i]
+        used += len(repr(message))
+        if message.role == "user":
+            if found_turn and used > budget:
+                break
+            start = i
+            found_turn = True
+    return messages[start:]
+
+
+class AutonomousTask:
+    # Detect up to sixteen distinct turns in a cycle, including multi-tool batches.
+    max_cycle = 16
+
+    def __init__(self, timeout_seconds, queued_seconds=0, cancel_event=None, *, user_task=False):
+        timeout = float(timeout_seconds)
+        self.deadline = monotonic() - queued_seconds + timeout if timeout > 0 else None
+        self.turns = deque(maxlen=3 * self.max_cycle)
+        self.cancel_event = cancel_event if cancel_event is not None else Event()
+        self.user_task = user_task
+
+    def expired(self):
+        return self.deadline is not None and monotonic() >= self.deadline
+
+    def cancelled(self):
+        return self.cancel_event.is_set() or self.expired()
+
+    def wait_for_cancel(self, seconds):
+        if self.deadline is not None:
+            seconds = min(seconds, max(0, self.deadline - monotonic()))
+        return self.cancel_event.wait(seconds) or self.expired()
+
+    def repeated_tool(self, response):
+        """Stop before dispatching the first turn of a fourth identical cycle."""
+        if llmTurnEnded(response):
+            return ""
+        batch = []
+        for call in response.calls:
+            if call.is_error():
+                # Failed calls may have missing or non-string parameters, or no tool schema.
+                batch.append((call.name, str(call.error), json.dumps(call.arguments, sort_keys=True)))
+                continue
+            if call.name == "nop":
+                continue
+            if call.name == "pin":
+                self.turns.clear()
+                batch.clear()
+                continue
+            args = tuple(call.arguments[p.name] for p in call.tool.parameters)
+            batch.append((call.name, args))
+        if not batch:
+            return ""
+
+        turn = tuple(batch)
+        history = list(self.turns)
+        for size in range(1, len(history) // 3 + 1):
+            cycle = history[-size:]
+            if turn == cycle[0] and history[-3 * size:] == cycle * 3:
+                return batch[0][0] or "unnamed tool"
+        self.turns.append(turn)
+        return ""
+
+
+def newUserTask(timeout):
+    from channels import commChannelTaskAge, commChannelTaskCancelEvent
+
+    return AutonomousTask(timeout, commChannelTaskAge(), commChannelTaskCancelEvent(), user_task=True)
+
+
+def llmTurnEnded(response):
+    return response.timed_out or bool(response.limit_notice)
