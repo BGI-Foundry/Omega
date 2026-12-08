@@ -48,6 +48,11 @@ def test_normalize_string_stringifies_non_text(helper):
     assert helper.normalize_string(123) == "123"
 
 
+def test_normalize_string_preserves_multiline_quotes_and_literal_tokens(helper):
+    text = 'Line 1 "double" \'single\'\nLine 2: _newline_ _quote_ _apostrophe_'
+    assert helper.normalize_string(text) == text
+
+
 # --- extract_timestamp ----------------------------------------------------
 
 def test_extract_timestamp_parses_leading_history_stamp(helper):
@@ -58,3 +63,25 @@ def test_extract_timestamp_parses_leading_history_stamp(helper):
 
 def test_extract_timestamp_returns_none_when_absent(helper):
     assert helper.extract_timestamp("no timestamp here") is None
+
+
+# --- around_time ----------------------------------------------------------
+
+def test_around_time_reads_multiline_entry_with_quotes_and_literal_tokens(helper, tmp_path, monkeypatch):
+    history_dir = tmp_path / "repos" / "Omega" / "memory"
+    history_dir.mkdir(parents=True)
+    history_file = history_dir / "history.metta"
+    history_file.write_text(
+        '("2026-07-30 12:00:00" \n'
+        ' "HUMAN_MESSAGE: " "alpha_newline_beta _quote_ _apostrophe_\n'
+        'line 2 with \\"quotes\\" and \'apostrophes\'" \n'
+        ' (("send" "ok")) \n)\n',
+        encoding="utf-8",
+    )
+
+    monkeypatch.chdir(tmp_path)
+    result = helper.around_time("2026-07-30 12:00:00", 5)
+
+    assert result is not None
+    assert "alpha_newline_beta _quote_ _apostrophe_" in result
+    assert 'line 2 with \\"quotes\\" and \'apostrophes\'' in result
