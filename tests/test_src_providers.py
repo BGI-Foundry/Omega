@@ -183,6 +183,61 @@ def test_tool_history_evicts_whole_turns_and_delivers_latest_batch():
     budget = sum(len(repr(message)) for message in second + third)
     assert retainToolHistory(history, budget) == second + third
     assert retainToolHistory(history, 0) == third
+    assert retainToolHistory(first + history, sum(len(repr(m)) for m in history)) == history
+
+
+def _batch(*items):
+    calls = [_call(key, "shell", cmd="curl") for key, _ in items]
+    return [llmRequestMessage("user", "continue"),
+            llmToolCallMessage("assistant", calls, "[TOOL CALL]"),
+            *(llmToolCallResponseMessage("tool", key, value) for key, value in items)]
+
+
+def test_large_shell_output_preserves_previous_instructions():
+    first = _batch(("file", "instructions"))
+    large = _batch(("curl", "BEGIN" + "x" * 35000 + "END"))
+    history = first + large
+    kept = retainToolHistory(history, 30000)
+    assert kept[:3] == first
+    assert kept[-1].content.startswith("BEGIN") and kept[-1].content.endswith("END")
+    assert "[truncated]" in kept[-1].content
+    assert sum(len(repr(m)) for m in kept) <= 30000
+    assert len(large[-1].content) == 35008
+
+
+def test_history_shares_budget_between_batches_and_keeps_call_ids():
+    huge = "HEAD" + "\n'🙂" * 12000 + "TAIL"
+    history = (_batch(("old", "old")) + _batch(("a", huge)) +
+               [llmRequestMessage("user", "empty reply")] +
+               _batch(("b", "short"), ("c", huge)))
+    kept = retainToolHistory(history, 30000)
+    assert sum(len(repr(m)) for m in kept) <= 30000
+    assert [c.id for m in kept if m.role == "assistant" for c in m.calls] == ["a", "b", "c"]
+    results = _tool_results(_request(kept))
+    assert [key for key, _ in results] == ["a", "b", "c"]
+    assert results[1][1] == "short"
+    for content in (results[0][1], results[2][1]):
+        assert content.startswith("HEAD") and content.endswith("TAIL")
+        assert "[truncated]" in content
+    assert retainToolHistory(kept, 30000) == kept
+
+
+def test_history_keeps_latest_batch_when_even_metadata_exceeds_budget():
+    latest = _batch(("a", "one"), ("b", "two"))
+    assert retainToolHistory(_batch(("old", "old")) + latest, 1) == latest
+
+
+def test_large_results_stay_bounded_across_autonomous_turns():
+    history = []
+    for i in range(20):
+        history.extend(_batch((str(i), f"begin-{i} " + "x" * 49960 + f" end-{i}")))
+        history = retainToolHistory(history, 30000)
+        assert sum(len(repr(m)) for m in history) <= 30000
+        results = _tool_results(_request(history))
+        assert [key for key, _ in results] == [str(j) for j in range(max(0, i - 1), i + 1)]
+        for key, value in results:
+            assert value.startswith(f"begin-{key} ") and value.endswith(f" end-{key}")
+            assert value.count("[truncated]") == 1
 
 
 def test_repeat_guard_tracks_effective_arguments_across_autonomous_turns():

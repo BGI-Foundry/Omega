@@ -376,19 +376,75 @@ def llmResponseToSExpr(response: LLMResponse) -> str:
         return sexpr + ")"
 
 
+def _fit_tool_result(message, limit):
+    """Fit the serialized message, including escaping, without changing the original."""
+    if len(repr(message)) <= limit:
+        return message
+    text = message.content
+    marker = "\n[truncated]\n"
+    result = llmToolCallResponseMessage(message.role, message.callid, marker)
+    if len(repr(result)) > limit:
+        return None
+    low, high = 0, min(len(text), limit)
+    best = marker
+    while low < high:
+        size = (low + high + 1) // 2
+        result.content = text[:size // 2] + marker + text[len(text) - (size + 1) // 2:]
+        if len(repr(result)) <= limit:
+            best = result.content
+            low = size
+        else:
+            high = size - 1
+    result.content = best
+    return result
+
+
+def _compact_tool_turns(messages, budget):
+    """Reserve all call metadata, then share space left by short results."""
+    kept = messages.copy()
+    results = []
+    for i, message in enumerate(kept):
+        if message.role == "tool":
+            results.append(i)
+        else:
+            budget -= len(repr(message))
+    results.sort(key=lambda i: len(repr(kept[i])))
+    for n, i in enumerate(results):
+        fitted = _fit_tool_result(kept[i], budget // (len(results) - n))
+        if fitted is None:
+            return None
+        kept[i] = fitted
+        budget -= len(repr(fitted))
+    return kept
+
+
 def retainToolHistory(messages, budget):
-    """Keep whole recent turns; always deliver the newest tool batch once."""
-    start = len(messages)
+    """Keep whole turns when possible, prioritizing the last two tool batches."""
+    budget = int(budget)
+    start = end = len(messages)
     used = 0
-    found_turn = False
+    batches = []
     for i in range(len(messages) - 1, -1, -1):
         message = messages[i]
         used += len(repr(message))
-        if message.role == "user":
-            if found_turn and used > budget:
-                break
+        if used > budget and len(batches) == 2:
+            return messages[start:]
+        if message.role != "user":
+            continue
+        if len(batches) < 2 and any(m.role == "tool" for m in messages[i:end]):
+            batches.append(messages[i:end])
+        end = i
+        if used <= budget:
             start = i
-            found_turn = True
+        elif len(batches) == 2:
+            break
+    if used > budget and batches:
+        if len(batches) == 2:
+            compact = _compact_tool_turns(batches[1] + batches[0], budget)
+            if compact is not None:
+                return compact
+        # Even the newest batch's metadata may exceed the limit. Never orphan a call.
+        return _compact_tool_turns(batches[0], budget) or batches[0]
     return messages[start:]
 
 
@@ -406,12 +462,16 @@ class AutonomousTask:
     def expired(self):
         return self.deadline is not None and monotonic() >= self.deadline
 
+    def remaining_seconds(self):
+        return None if self.deadline is None else max(0, self.deadline - monotonic())
+
     def cancelled(self):
         return self.cancel_event.is_set() or self.expired()
 
     def wait_for_cancel(self, seconds):
-        if self.deadline is not None:
-            seconds = min(seconds, max(0, self.deadline - monotonic()))
+        remaining = self.remaining_seconds()
+        if remaining is not None:
+            seconds = min(seconds, remaining)
         return self.cancel_event.wait(seconds) or self.expired()
 
     def repeated_tool(self, response):

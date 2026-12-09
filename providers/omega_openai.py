@@ -149,7 +149,8 @@ class OpenAIProviderImpl(llm.AIProvider):
         try:
             raw_request = self.convert_request(request)
             llm._log_raw("LLM_RAW_REQUEST", self._name, self._model_name, raw_request)
-            raw_response = llm._retrying(lambda: self._client.responses.create(**raw_request), self._name, request.task)
+            raw_response = llm._create_with_retries(
+                self._client.responses.create, raw_request, self._name, request.task)
             llm._log_raw("LLM_RAW_RESPONSE", self._name, self._model_name, raw_response)
             return llm._reply_or_limit_notice(request, self.convert_response(raw_response))
         except llm.TaskCancelled:

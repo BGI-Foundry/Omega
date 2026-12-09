@@ -87,14 +87,24 @@
    (progn (change-state! &loops 0)
           (change-state! &prevmsg "")
           (change-state! &taskStopped (get-state &userTask))
-          (if (get-state &userTask) (messagesClear) (resetTask 0 False))))
+          (if (get-state &userTask)
+              (progn (messagesClear)
+                     (change-state! &nextWakeAt (+ (get_time) (wakeupInterval)))
+                     (appendToHistory ((get_time_as_string) (newline)
+                                       "USER_TASK_STOPPED. Do not resume this task on scheduled wakes."
+                                       (newline))))
+              (resetTask 0 False))))
 
 (= (taskCancelled)
    (py-call (.cancelled (get-state &activeTask))))
 
 (= (startScheduledWake)
-   (progn (if (get-state &userTask) _ (resetTask 0 False))
+   (progn (if (or (get-state &taskStopped) (not (get-state &userTask)))
+              (resetTask 0 False) _)
           (change-state! &loops (+ 1 (maxWakeLoops)))))
+
+(= (wakeIfDue $now)
+   (if (> $now (get-state &nextWakeAt)) (startScheduledWake) _))
 
 (= (allowToolDispatch $response)
    (if (taskCancelled) (progn (stopTask) False)
@@ -180,8 +190,7 @@
                                              (addToHistory $msg $sexpr $msgnew) _)
                                          (if (and $dispatch (or (taskCancelled) (py-call (providers.llmTurnEnded $response))))
                                              (stopTask) _)))
-                                (if (and (not (get-state &taskStopped)) (> (get_time) (get-state &nextWakeAt)))
-                                    (startScheduledWake) _)))
+                                (wakeIfDue (get_time))))
                       (sleep (sleepInterval))
                       (cut)
                       (gc)

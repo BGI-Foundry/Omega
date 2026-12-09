@@ -457,6 +457,23 @@ def test_only_the_current_sender_can_cancel_their_task(irc):
     assert not adapter.task_cancel_event.is_set()
 
 
+def test_bridge_cancel_stays_with_old_task_after_next_delivery(irc, monkeypatch):
+    import providers
+
+    module, _ = irc
+    monkeypatch.setattr(module.channels, "_commchannel", module.IRCChannel())
+    sender = "bridge!qa@host"
+    module._receive_message(sender, "first")
+    assert module.channels.commChannelReceive() == "bridge: first"
+    first = providers.newUserTask(0)
+    module._receive_message(sender, "/cancel")
+    assert first.cancelled()
+    module._receive_message(sender, "second")
+    assert module.channels.commChannelReceive() == "bridge: second"
+    assert not providers.newUserTask(0).cancelled()
+    assert first.cancelled()
+
+
 def test_irc_batch_drops_expired_messages_before_assigning_its_deadline(irc, monkeypatch):
     module, _ = irc
     adapter = module.IRCChannel()

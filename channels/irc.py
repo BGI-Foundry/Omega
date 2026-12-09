@@ -76,7 +76,7 @@ def _receive_message(source, body):
 def getLastMessage():
     from src.memory_export import is_export_command
 
-    global _task_sender, _task_received_at
+    global _task_sender, _task_received_at, _task_cancelled
     controls = []
     messages = []
     timeout = float(config_get_by_key("taskTimeoutSeconds", 0))
@@ -90,8 +90,9 @@ def getLastMessage():
                     _task_received_at = item.received_at
                 messages.append(f"{item.nick}: {item.body}")
                 _task_sender = item.source.lower()
-        if messages:
-            _task_cancelled.clear()
+        if messages and _task_cancelled.is_set():
+            # A late response still holds the cancelled task's event.
+            _task_cancelled = threading.Event()
         _pending_messages.clear()
 
     # Control replies may perform I/O. Keep the receive thread free to cancel.
@@ -370,7 +371,10 @@ class IRCChannel(channels.CommChannel):
 
     # The IRC inbox handles control commands while it still knows each sender.
     receive_task_input = receive
-    task_cancel_event = _task_cancelled
+
+    @property
+    def task_cancel_event(self):
+        return _task_cancelled
 
     def task_age(self):
         with _msg_lock:

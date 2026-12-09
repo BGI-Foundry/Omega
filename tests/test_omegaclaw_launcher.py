@@ -515,6 +515,26 @@ def test_removed_component_options_are_rejected(tmp_path, removed_option):
     assert "docker <" not in result.stdout
 
 
+@pytest.mark.parametrize("seconds", [None, "0", "90"])
+def test_launcher_forwards_only_explicit_task_timeout(tmp_path, seconds):
+    args = [] if seconds is None else ["--task-timeout", seconds]
+    result = _run_launcher(tmp_path, *args, memory_import=False)
+    assert result.returncode == 0, result.stderr
+    run = next(line for line in result.stdout.splitlines() if "<--name> <omega>" in line)
+    if seconds is None:
+        assert "taskTimeoutSeconds=" not in run
+    else:
+        assert f"<taskTimeoutSeconds={seconds}>" in run.split("<singularitynet/omega:latest>")[1]
+
+
+@pytest.mark.parametrize("args", [[], [""], ["-1"], ["1.5"], ["abc"], ["90;echo bad"], ["--help"]])
+def test_launcher_rejects_invalid_deadline_before_docker(tmp_path, args):
+    result = _run_launcher(tmp_path, "--task-timeout", *args, memory_import=False)
+    assert result.returncode != 0
+    assert "--task-timeout" in result.stderr
+    assert "docker <" not in result.stdout
+
+
 def test_matching_image_version_allows_start(tmp_path):
     result = _run_launcher(tmp_path)
 

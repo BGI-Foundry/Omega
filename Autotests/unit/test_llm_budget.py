@@ -197,6 +197,38 @@ def test_normal_reply_is_returned_after_a_single_call():
     assert len(create.calls) == 1
 
 
+@pytest.mark.parametrize("make,reply", [
+    (make_openrouter, chat_response(None, "stop")),
+    (make_openai, responses_response([], "completed")),
+])
+def test_provider_recalculates_timeout_on_retry(monkeypatch, make, reply):
+    clock = [100]
+    monkeypatch.setattr(P, "monotonic", lambda: clock[0])
+    task = P.AutonomousTask(10, queued_seconds=2)
+
+    def wait(seconds):
+        clock[0] += seconds
+        return False
+
+    monkeypatch.setattr(task.cancel_event, "wait", wait)
+    error = Exception("busy")
+    error.status_code = 503
+    create = FakeCreate(error, reply)
+    request = make_request()
+    request.task = task
+    make(create).chat(request)
+    assert [call.get("timeout") for call in create.calls] == [8, 8 - llm.CHAT_RETRY_BACKOFF_SECONDS]
+
+
+@pytest.mark.parametrize("deadline", [0, llm.CHAT_REQUEST_TIMEOUT_SECONDS + 60])
+def test_task_never_extends_client_timeout(deadline):
+    create = FakeCreate(chat_response(None, "stop"))
+    request = make_request()
+    request.task = P.AutonomousTask(deadline)
+    make_openrouter(create).chat(request)
+    assert create.calls[0].get("timeout", llm.CHAT_REQUEST_TIMEOUT_SECONDS) == llm.CHAT_REQUEST_TIMEOUT_SECONDS
+
+
 def test_empty_reply_out_of_budget_is_explained():
     create = FakeCreate(chat_response(None, "length"))
     assert_limit_notice(make_openrouter(create).chat(make_request()))

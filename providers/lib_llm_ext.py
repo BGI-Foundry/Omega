@@ -196,6 +196,18 @@ class TaskCancelled(Exception):
     """The owning task ended before this provider attempt."""
 
 
+def _create_with_retries(create, payload, provider, task):
+    def attempt():
+        remaining = task.remaining_seconds() if task is not None else None
+        if remaining is None:
+            return create(**payload)
+        if remaining <= 0:
+            raise TaskCancelled
+        return create(**payload, timeout=min(remaining, CHAT_REQUEST_TIMEOUT_SECONDS))
+
+    return _retrying(attempt, provider, task)
+
+
 def _retrying(call, provider: str, task=None):
     """Run call(), retrying only transient failures and only briefly.
 
@@ -409,7 +421,8 @@ class AIProvider(AbstractAIProvider):
         try:
             raw_request = self.convert_request(request)
             _log_raw("LLM_RAW_REQUEST", self._name, self._model_name, raw_request)
-            raw_response = _retrying(lambda: self._client.chat.completions.create(**raw_request), self._name, request.task)
+            raw_response = _create_with_retries(
+                self._client.chat.completions.create, raw_request, self._name, request.task)
             self._answered()
             _log_raw("LLM_RAW_RESPONSE", self._name, self._model_name, raw_response)
             _log_chat_completion(self._name, self._model_name, raw_response)
