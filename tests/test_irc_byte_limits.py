@@ -130,7 +130,9 @@ def irc(monkeypatch):
     root = Path(__file__).resolve().parents[1]
     monkeypatch.syspath_prepend(str(root))
     monkeypatch.syspath_prepend(str(root / "channels"))
-    monkeypatch.setitem(sys.modules, "auth", types.ModuleType("auth"))
+    auth = types.ModuleType("auth")
+    auth.is_auth_enabled = lambda: False
+    monkeypatch.setitem(sys.modules, "auth", auth)
     config = types.ModuleType("config")
     config.config_get_by_key = lambda key, default=None: default
     monkeypatch.setitem(sys.modules, "config", config)
@@ -419,3 +421,72 @@ def test_identity_growth_retains_unsent_text_when_no_character_fits(irc):
     assert len(module._outbox) == 0
     assert "".join(frame.split(b" :", 1)[1][:-2].decode() for frame in frames) == text
     assert all(len(f":{original_sender} ".encode() + frame) <= 512 for frame in frames)
+
+
+def test_control_message_preserves_task_owner_and_receipt_time(irc, monkeypatch):
+    module, _ = irc
+    adapter = module.IRCChannel()
+    monkeypatch.setattr(module.channels, "_commchannel", adapter)
+    controls = []
+    monkeypatch.setattr(module.channels, "dispatch_export_command", controls.append)
+    monkeypatch.setattr(module, "monotonic", lambda: 100)
+    module._receive_message("Alice", "start")
+    monkeypatch.setattr(module, "monotonic", lambda: 105)
+    module._receive_message("Bob", "/memory-export")
+    assert module.channels.commChannelReceive() == "Alice: start"
+    assert module.channels.commChannelTaskAge() == 5
+    module._receive_message("ALICE", "/cancel")
+    module._receive_message("Bob", "/memory-export")
+    assert module.channels.commChannelReceive() == ""
+    assert adapter.task_cancel_event.is_set()
+    assert controls == ["/memory-export", "/memory-export"]
+
+
+def test_only_the_current_sender_can_cancel_their_task(irc):
+    module, _ = irc
+    adapter = module.IRCChannel()
+    module._receive_message("Alice!user@one", "hello")
+    assert adapter.receive() == "Alice: hello"
+    module._receive_message("Alice!user@two", "/cancel")
+    assert not adapter.task_cancel_event.is_set()
+    module._receive_message("Alice!user@one", "a queued follow-up")
+    module._receive_message("Bob", "next task")
+    module._receive_message("ALICE!user@one", "/cancel")
+    assert adapter.task_cancel_event.is_set()
+    assert adapter.receive() == "Bob: next task"
+    assert not adapter.task_cancel_event.is_set()
+
+
+def test_bridge_cancel_stays_with_old_task_after_next_delivery(irc, monkeypatch):
+    import providers
+
+    module, _ = irc
+    monkeypatch.setattr(module.channels, "_commchannel", module.IRCChannel())
+    sender = "bridge!qa@host"
+    module._receive_message(sender, "first")
+    assert module.channels.commChannelReceive() == "bridge: first"
+    first = providers.newUserTask(0)
+    module._receive_message(sender, "/cancel")
+    assert first.cancelled()
+    module._receive_message(sender, "second")
+    assert module.channels.commChannelReceive() == "bridge: second"
+    assert not providers.newUserTask(0).cancelled()
+    assert first.cancelled()
+
+
+def test_irc_batch_drops_expired_messages_before_assigning_its_deadline(irc, monkeypatch):
+    module, _ = irc
+    adapter = module.IRCChannel()
+    clock = [100]
+    monkeypatch.setattr(module, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(module, "config_get_by_key", lambda key, default: 3)
+    module._receive_message("Alice", "expired")
+    clock[0] = 102
+    module._receive_message("Alice", "still fresh")
+    clock[0] = 103
+    module._receive_message("Bob", "latest")
+
+    assert adapter.receive() == "Alice: still fresh | Bob: latest"
+    assert adapter.task_age() == 1
+    module._receive_message("Bob", "/cancel")
+    assert adapter.task_cancel_event.is_set()

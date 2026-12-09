@@ -111,6 +111,8 @@ class OpenAIProviderImpl(llm.AIProvider):
         llm._log_responses_completion(self._name, self._model_name, raw)
 
         response =  LLMResponse()
+        incomplete = getattr(raw, "incomplete_details", None)
+        response.output_limit_reached = getattr(incomplete, "reason", None) == "max_output_tokens"
         output = raw.output or []
 
         for item in output:
@@ -118,9 +120,12 @@ class OpenAIProviderImpl(llm.AIProvider):
                 continue
             tool_call = item
             tc = LLMToolCall().with_name(tool_call.name).with_id(tool_call.id)
+            if getattr(tool_call, "status", None) == "incomplete":
+                response.add_tool_call(tc.with_error("Incomplete tool call from model"))
+                continue
             try:
                 arguments = json.loads(tool_call.arguments)
-            except json.JSONDecodeError as error:
+            except (TypeError, json.JSONDecodeError) as error:
                 response.add_tool_call(tc.with_error(f"Invalid tool arguments from model: {error}"))
             else:
                 if isinstance(arguments, dict):
@@ -130,10 +135,6 @@ class OpenAIProviderImpl(llm.AIProvider):
 
         if not response.calls:
             logger.warning("LLM returned an empty response")
-            incomplete_details = getattr(raw, "incomplete_details", None)
-            incomplete_reason = getattr(incomplete_details, "reason", None)
-            if incomplete_reason == "max_output_tokens":
-                response.output_limit_reached = True
 
         return response
 
@@ -148,9 +149,12 @@ class OpenAIProviderImpl(llm.AIProvider):
         try:
             raw_request = self.convert_request(request)
             llm._log_raw("LLM_RAW_REQUEST", self._name, self._model_name, raw_request)
-            raw_response = llm._retrying(lambda: self._client.responses.create(**raw_request), self._name)
+            raw_response = llm._create_with_retries(
+                self._client.responses.create, raw_request, self._name, request.task)
             llm._log_raw("LLM_RAW_RESPONSE", self._name, self._model_name, raw_response)
             return llm._reply_or_limit_notice(request, self.convert_response(raw_response))
+        except llm.TaskCancelled:
+            return LLMResponse().with_error("Task cancelled")
         except Exception as e:
             error = f"Exception while communicating with LLM: {e}"
             logger.exception(f"[OpenAIProviderImpl.chat]: {error}")

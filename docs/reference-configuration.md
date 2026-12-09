@@ -15,6 +15,7 @@ This resolves the value through the Python configuration layer, using command-li
 | Parameter | Default | Meaning |
 |---|---|---|
 | `maxNewInputLoops` | 50 | How many turns the agent keeps running after a new human message before idling. |
+| `taskTimeoutSeconds` | 0 (disabled) | Deadline in seconds per user task. For IRC this includes time waiting in the inbox. Each provider attempt uses the smaller of the remaining time and the 600-second client timeout. |
 | `maxWakeLoops` | 1 | Extra turns granted on each scheduled wake-up. |
 | `sleepInterval` | 1 (seconds) | Delay between loop iterations. |
 | `LLM` | `gpt-5.4` | Model identifier passed to the provider. |
@@ -24,6 +25,17 @@ This resolves the value through the Python configuration layer, using command-li
 | `supportsReasoningEffort` | `false` | **OpenAIAPI and ASICloud:** opt in to forwarding `reasoningMode` as `reasoning_effort` when the backend/model supports that parameter. An absent or false flag preserves the previous request shape. Other providers, including Anthropic, are unaffected. |
 | `wakeupInterval` | 600 (seconds) | How long idle before the next scheduled wake-up. |
 | `showStartupVersion` | `true` | Send the Omega version to the communication channel on startup. Set to `false` in `config.yaml` to suppress this message; standard logging and the `version` skill are unaffected. |
+
+An IRC bridge should send `/cancel` as a standalone message from the same IRC
+identity before submitting another task if the client aborts or times out.
+Omega cannot observe a timeout local to the bridge. For a fallback, set
+`taskTimeoutSeconds` to the bridge's time limit or slightly less. For example,
+`scripts/omega start --task-timeout 90` gives each user task 90 seconds, including
+time after the first reply. Use whole seconds. Omit the option to keep the image's
+configuration or pass `--task-timeout 0` to disable the deadline explicitly.
+With `docker run`, pass `taskTimeoutSeconds=90` after the image name.
+Cancellation prevents further tool dispatch. A synchronous request already in
+flight can still block the loop until it returns or times out.
 
 For `OpenAIAPI` and `ASICloud`, enable `supportsReasoningEffort` only after confirming that the
 selected backend/model accepts `reasoning_effort` and the requested effort level.
@@ -66,7 +78,7 @@ Use `false` instead of `true` to disable forwarding explicitly.
 | `maxFeedback` | 50000 (chars) | Ceiling on a single tool call result text fed back into the prompt. |
 | `maxRecallItems` | 20 | Items returned by `query`. |
 | `maxEpisodeRecallLines` | 20 | Lines `episodes` returns on each side of the closest timestamp, up to 41 lines in all. |
-| `maxHistory` | 30000 (chars) | Tail of `memory/history.metta` included in the prompt. |
+| `maxHistory` | 30000 (chars) | Limits the history file excerpt and separately budgets recent tool turns by their Python representation. |
 | `memoryDirectory` | `./repos/Omega/memory` | Directory containing persistent memory files such as `history.metta`. |
 | `chromaDbPath` | `./chroma_db` | ChromaDB persistence directory used for memory backup and restore. |
 | `embeddingprovider` | `Local` | `Local` (Python-side model), or the id of a provider that serves an OpenAI-compatible `/embeddings` endpoint — `OpenAI` and `ASICloud` are known to. The gateway supplies that provider's key. |

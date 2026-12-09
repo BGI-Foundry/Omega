@@ -24,7 +24,6 @@ LLM_EMPTY_RESPONSE_MESSAGE = (
     "reasoning and the final answer draw from the same token limit, so higher "
     "reasoning levels need a higher token limit."
 )
-LLM_OUTPUT_LIMIT_MARKER = "LLM_MAX_OUTPUT_TOKENS_REACHED"
 _limit_notice_pending = False
 
 LLM_TIMEOUT_MESSAGE = (
@@ -113,16 +112,19 @@ def _sends_to_user(response: LLMResponse) -> bool:
 
 def _reply_or_limit_notice(request: LLMRequest, response: LLMResponse) -> LLMResponse:
     global _limit_notice_pending
+    if request.task is not None:
+        # The loop owns the task lifetime and classifies this response in llmProviderChat.
+        return response
     user = [message for message in request.messages if message.role == "user"]
     if user and user[-1].content.strip() and NO_HUMAN_MESSAGE_MARKER not in user[-1].content:
         _limit_notice_pending = True
     if response.is_error():
         return response
-    if response.calls:
+    if not response.exhausted_without_usable_call():
         if _sends_to_user(response):
             _limit_notice_pending = False
         return response
-    if response.output_limit_reached and _limit_notice_pending:
+    if _limit_notice_pending:
         _limit_notice_pending = False
         response.limit_notice = LLM_OUTPUT_LIMIT_MARKER
     return response
@@ -190,7 +192,23 @@ def _retry_delay(error: BaseException, attempt: int) -> float:
             pass
     return CHAT_RETRY_BACKOFF_SECONDS * (2 ** (attempt - 1))
 
-def _retrying(call, provider: str):
+class TaskCancelled(Exception):
+    """The owning task ended before this provider attempt."""
+
+
+def _create_with_retries(create, payload, provider, task):
+    def attempt():
+        remaining = task.remaining_seconds() if task is not None else None
+        if remaining is None:
+            return create(**payload)
+        if remaining <= 0:
+            raise TaskCancelled
+        return create(**payload, timeout=min(remaining, CHAT_REQUEST_TIMEOUT_SECONDS))
+
+    return _retrying(attempt, provider, task)
+
+
+def _retrying(call, provider: str, task=None):
     """Run call(), retrying only transient failures and only briefly.
 
     The SDK's own retries are off (CHAT_MAX_RETRIES), so this is the single place
@@ -199,6 +217,8 @@ def _retrying(call, provider: str):
     """
     started = time.monotonic()
     for attempt in range(1, CHAT_ATTEMPTS + 1):
+        if task is not None and task.cancelled():
+            raise TaskCancelled
         try:
             return call()
         except Exception as error:
@@ -211,7 +231,10 @@ def _retrying(call, provider: str):
                 raise
             logger.warning(
                 f"[{provider}.chat]: transient failure, retrying in {delay:.1f}s: {error}")
-            time.sleep(delay)
+            if task is None:
+                time.sleep(delay)
+            elif task.wait_for_cancel(delay):
+                raise TaskCancelled from error
 
 def _stable_cache_key(provider: str, model: str, sysmsg: str) -> str:
     """
@@ -278,20 +301,16 @@ class AIProvider(AbstractAIProvider):
         """The provider answered, so the next timeout is a new run."""
         self._timeout_notice_sent = False
 
-    def _timeout_reply(self) -> str:
-        """The notice for a timed-out request, once per run of timeouts.
-
-        The loop keeps calling for up to maxNewInputLoops cycles, so a notice per
-        cycle would fill the chat with the same text. The run ends when a call
-        succeeds or a new human message arrives; until then the timeout is logged
-        and nothing is sent.
-        """
+    def _timeout_reply(self) -> LLMResponse:
+        """Mark the task terminal and send one timeout notice per run."""
+        response = LLMResponse()
+        response.timed_out = True
         if self._timeout_notice_sent:
             logger.warning(
                 f"[{self.name}.chat]: timed out again, the user was already told")
-            return LLMResponse().with_error("Timeout out more than once")
+            return response.with_error("Timeout out more than once")
         self._timeout_notice_sent = True
-        return LLMResponse().add_tool_call(_llm_timeout_command())
+        return response.add_tool_call(_llm_timeout_command())
 
     def _ensure_client(self):
         """Initialize client on first use."""
@@ -371,19 +390,17 @@ class AIProvider(AbstractAIProvider):
 
         choice = raw.choices[0]
         message = choice.message
+        response.output_limit_reached = getattr(choice, "finish_reason", None) == "length"
 
         if not message.tool_calls:
             logger.warning("LLM returned an empty response")
-            finish_reason = getattr(choice, "finish_reason", None)
-            if finish_reason == "length":
-                response.output_limit_reached = True
             return response
 
         for tool_call in message.tool_calls:
             tc = LLMToolCall().with_name(tool_call.function.name).with_id(tool_call.id)
             try:
                 arguments = json.loads(tool_call.function.arguments)
-            except json.JSONDecodeError as error:
+            except (TypeError, json.JSONDecodeError) as error:
                 response.add_tool_call(tc.with_error(f"Invalid tool arguments from model: {error}"))
             else:
                 if isinstance(arguments, dict):
@@ -404,11 +421,14 @@ class AIProvider(AbstractAIProvider):
         try:
             raw_request = self.convert_request(request)
             _log_raw("LLM_RAW_REQUEST", self._name, self._model_name, raw_request)
-            raw_response = _retrying(lambda: self._client.chat.completions.create(**raw_request), self._name)
+            raw_response = _create_with_retries(
+                self._client.chat.completions.create, raw_request, self._name, request.task)
             self._answered()
             _log_raw("LLM_RAW_RESPONSE", self._name, self._model_name, raw_response)
             _log_chat_completion(self._name, self._model_name, raw_response)
             return _reply_or_limit_notice(request, self.convert_response(raw_response))
+        except TaskCancelled:
+            return LLMResponse().with_error("Task cancelled")
         except Exception as e:
             error = f"Exception while communicating with LLM: {e}"
             logger.exception(f"[AIProvider.chat]: {error}")

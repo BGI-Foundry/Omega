@@ -37,9 +37,9 @@ Also creates shared state slots:
 5. **Set next wake** — `&nextWakeAt := now + wakeupInterval`.
 6. **Add the user message** — the new human message, or a fixed line that tells the model to continue autonomous work, goes into `&messages_all` with role `user`.
 7. **Call the LLM** — `llmRequest` combines the system message, `&messages_all`, and the tool schemas from `collectTools`. `(llmProviderChat $request)` sends it to the provider started on turn 1 and checks the response. Providers are plugins registered with `registerLLMProvider` (see [reference-plugin-api.md](./reference-plugin-api.md#llm-provider-integration)).
-8. **Convert** — `providers.llmResponseToSExpr` turns the calls of the response into an s-expression, and `sread` parses it. `&error` and `&messages_all` are reset at this point.
+8. **Convert** — `providers.llmResponseToSExpr` turns the calls of the response into an s-expression, and `sread` parses it. The loop resets `&error` and keeps recent complete turns in `&messages_all`.
 9. **Dispatch tool calls** — one `assistant` message with the calls is added to `&messages_all`. Then `(superpose $resp)` runs each tool call, capturing errors via `HandleError`.
-10. **Return results** — every call adds a message with role `tool`, the call id, and the result, cut to the last `maxFeedback` characters. The messages stay in `&messages_all` for the next request.
+10. **Return results** — every call adds a message with role `tool`, the call id, and the result, cut to the last `maxFeedback` characters. Before the next request, Omega keeps recent whole turns within `maxHistory`. If the last two tool batches would overflow, it shortens long results in the middle with a `[truncated]` marker. It preserves the call IDs and short results. If even the call metadata and markers cannot fit, the newest batch takes priority and may exceed the limit.
 11. **Record** — `addToHistory` appends human message + tool calls + any errors to `memory/history.metta`, provided something new happened.
 12. **Sleep** — `(sleep (sleepInterval))`.
 13. **Recurse** — `(omega (+ 1 $k))`.
@@ -49,6 +49,11 @@ See [reference-internals-tool-dispatch.md](./reference-internals-tool-dispatch.m
 ## Idle behavior
 
 When `&loops` hits zero and no new message has arrived, the loop skips the LLM call. When `now > &nextWakeAt`, it grants `maxWakeLoops + 1` extra turns so the agent can do self-initiated work (cleanup, summarization, etc.).
+
+Stopping a user task clears its active messages, records a stop marker in history,
+and starts a fresh `wakeupInterval`. The next scheduled wake creates a background
+task with its own cancellation state and repetition counter. New user input can
+start a task immediately, even during that interval.
 
 ## Error handling
 

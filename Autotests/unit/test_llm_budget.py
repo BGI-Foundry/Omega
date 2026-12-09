@@ -197,9 +197,64 @@ def test_normal_reply_is_returned_after_a_single_call():
     assert len(create.calls) == 1
 
 
+@pytest.mark.parametrize("make,reply", [
+    (make_openrouter, chat_response(None, "stop")),
+    (make_openai, responses_response([], "completed")),
+])
+def test_provider_recalculates_timeout_on_retry(monkeypatch, make, reply):
+    clock = [100]
+    monkeypatch.setattr(P, "monotonic", lambda: clock[0])
+    task = P.AutonomousTask(10, queued_seconds=2)
+
+    def wait(seconds):
+        clock[0] += seconds
+        return False
+
+    monkeypatch.setattr(task.cancel_event, "wait", wait)
+    error = Exception("busy")
+    error.status_code = 503
+    create = FakeCreate(error, reply)
+    request = make_request()
+    request.task = task
+    make(create).chat(request)
+    assert [call.get("timeout") for call in create.calls] == [8, 8 - llm.CHAT_RETRY_BACKOFF_SECONDS]
+
+
+@pytest.mark.parametrize("deadline", [0, llm.CHAT_REQUEST_TIMEOUT_SECONDS + 60])
+def test_task_never_extends_client_timeout(deadline):
+    create = FakeCreate(chat_response(None, "stop"))
+    request = make_request()
+    request.task = P.AutonomousTask(deadline)
+    make_openrouter(create).chat(request)
+    assert create.calls[0].get("timeout", llm.CHAT_REQUEST_TIMEOUT_SECONDS) == llm.CHAT_REQUEST_TIMEOUT_SECONDS
+
+
 def test_empty_reply_out_of_budget_is_explained():
     create = FakeCreate(chat_response(None, "length"))
     assert_limit_notice(make_openrouter(create).chat(make_request()))
+
+
+@pytest.mark.parametrize("make,progress_reply,empty_reply", [
+    (make_openrouter,
+        chat_response([tool_call("progress", "send", '{"content":"Working"}')], "tool_calls"),
+        chat_response(None, "length")),
+    (make_openai,
+        responses_response([function_call("fc_progress", "send", '{"content":"Working"}')], "completed"),
+        responses_response([], "incomplete", "max_output_tokens")),
+], ids=["chat-completions", "responses"])
+def test_managed_task_survives_progress_and_ends_on_empty_length(monkeypatch, make, progress_reply, empty_reply):
+    monkeypatch.setattr(P, "_llmprovider", make(FakeCreate(progress_reply, empty_reply, empty_reply)))
+    task = P.AutonomousTask(0, user_task=True)
+    progress = P.llmProviderChat(make_request(), task)
+    assert calls_of(progress) == [("send", {"content": "Working"})]
+    assert not P.llmTurnEnded(progress)
+    limit = P.llmProviderChat(make_request(content=IDLE_MESSAGE), task)
+    assert_limit_notice(limit)
+    assert P.llmTurnEnded(limit)
+
+    background = P.llmProviderChat(make_request(content=IDLE_MESSAGE), P.AutonomousTask(0))
+    assert_no_limit_notice(background)
+    assert not P.llmTurnEnded(background)
 
 
 def test_empty_reply_with_stop_is_not_blamed_on_the_budget(caplog):
@@ -208,6 +263,41 @@ def test_empty_reply_with_stop_is_not_blamed_on_the_budget(caplog):
     assert response.calls == []
     assert response.error is None
     assert swallowed_errors(caplog) == []
+
+
+@pytest.mark.parametrize("make,raw", [
+    (make_openrouter, chat_response([tool_call("t1", "send", '{"content":')], "length")),
+    (make_openrouter, chat_response([tool_call("t1", "send", None)], "length")),
+    (make_openrouter, chat_response([tool_call("t1", "send", '{}')], "length")),
+    (make_openai, responses_response([function_call("fc_1", "send", '{"content":')],
+                                     "incomplete", "max_output_tokens")),
+])
+def test_truncated_arguments_end_user_task_on_first_response(monkeypatch, make, raw):
+    create = FakeCreate(raw)
+    monkeypatch.setattr(P, "_llmprovider", make(create))
+    response = P.llmProviderChat(make_request(), P.AutonomousTask(0, user_task=True))
+    assert response.calls[0].is_error()
+    assert P.llmTurnEnded(response)
+    assert llm.llmLimitNotice(response) == llm.LLM_EMPTY_RESPONSE_MESSAGE
+    assert len(create.calls) == 1
+
+
+def test_complete_tool_call_at_token_limit_is_usable(monkeypatch):
+    raw = chat_response([tool_call("t1", "send", '{"content":"Working"}')], "length")
+    monkeypatch.setattr(P, "_llmprovider", make_openrouter(FakeCreate(raw)))
+    response = P.llmProviderChat(make_request(), P.AutonomousTask(0, user_task=True))
+    assert not response.calls[0].is_error()
+    assert not P.llmTurnEnded(response)
+
+
+def test_incomplete_responses_item_cannot_finish_the_task(monkeypatch):
+    item = function_call("fc_1", "send", '{"content":"partial answer"}')
+    item.status = "incomplete"
+    raw = responses_response([item], "incomplete", "max_output_tokens")
+    monkeypatch.setattr(P, "_llmprovider", make_openai(FakeCreate(raw)))
+    response = P.llmProviderChat(make_request(), P.AutonomousTask(0, user_task=True))
+    assert response.calls[0].is_error()
+    assert P.llmTurnEnded(response)
 
 
 @pytest.mark.parametrize("output", [None, [], [reasoning_item()]])
