@@ -161,6 +161,8 @@ if args[:1] == ["run"]:
         script = command[1]
         for target in sorted(mounts, key=len, reverse=True):
             script = re.sub(re.escape(target) + r"(?=[/\"'\s;]|$)", str(volume(mounts[target])), script)
+        if MEMORY_PATH not in mounts:
+            script = script.replace(MEMORY_PATH, str(root / "image-memory"))
         environment = os.environ.copy()
         environment["TMPDIR"] = str(root)
         if os.environ.get("FAKE_DOCKER_CP_FAILS") and {"omegaclaw-memory", "omega-memory"} <= sources:
@@ -196,6 +198,7 @@ def docker_root(tmp_path):
     (image_memory / "history.metta").write_text("")
     (image_memory / "prompt.txt").write_text("omega prompt\n")
     (image_memory / "prompt_ASICloud.txt").write_text("omega asicloud prompt\n")
+    (image_memory / "prompt_OpenRouter.txt").write_text("omega openrouter prompt\n")
     (image_memory / "tg_prompt.txt").write_text("omega telegram prompt\n")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -284,6 +287,25 @@ def test_start_rejects_invalid_embedding_provider_before_docker(docker_root, mon
 
     assert result.returncode == 1
     assert not _calls(docker_root)
+
+
+@pytest.mark.parametrize("channel", ["mattermost", "bogus"])
+def test_start_rejects_unsupported_channel_before_docker(docker_root, channel):
+    result = _launcher(docker_root, "start", "-t", channel)
+
+    assert result.returncode == 1
+    assert f"Unsupported commchannel: {channel}" in result.stderr
+    assert not _calls(docker_root)
+
+
+@pytest.mark.parametrize("channel", ["irc", "telegram", "slack", "websocket", "test"])
+def test_start_accepts_supported_channel(docker_root, monkeypatch, channel):
+    monkeypatch.setenv("TEST_SERVER_IP", "127.0.0.1")
+
+    result = _launcher(docker_root, "start", "-t", channel)
+
+    assert result.returncode == 0, result.stderr
+    assert _started_agent(docker_root)
 
 
 @pytest.mark.parametrize("interrupted", [False, True])
@@ -382,6 +404,20 @@ def test_existing_new_volume_is_left_untouched(docker_root):
     assert result.returncode == 0, result.stderr
     assert _snapshot(new) == {"history.metta": "(new history)\n"}
     assert _container_state(docker_root, "omegaclaw") == "running"
+
+
+def test_start_replaces_existing_prompts(docker_root):
+    memory = docker_root / "volumes" / "omega-memory"
+    memory.mkdir()
+    existing = ["prompt.txt", "prompt_ASICloud.txt", "prompt_OpenRouter.txt", "tg_prompt.txt"]
+    for name in existing:
+        (memory / name).write_text("old prompt")
+
+    result = _launcher(docker_root, "start", "-d", IMAGE)
+
+    assert result.returncode == 0, result.stderr
+    for name in existing:
+        assert _read(memory / name) == _read(docker_root / "image-memory" / name)
 
 
 def test_without_old_volume_agent_starts_on_image_memory(docker_root):
@@ -705,6 +741,7 @@ def test_migration_containers_carry_the_label(docker_root):
     helper_runs = [
         call for call in _calls(docker_root)
         if call.startswith("run --rm") and "--entrypoint sh " in call
+        and "omega-memory:/target" not in call
     ]
     assert len(helper_runs) >= 4
     assert all(f"--label {MIGRATION_LABEL}" in call for call in helper_runs)
@@ -881,10 +918,9 @@ def test_start_selects_binding_secret(docker_root, monkeypatch):
         return run.split("OMEGA_AUTH_SECRET=", 1)[1].split()[0]
 
     monkeypatch.delenv("OMEGA_AUTH_SECRET", raising=False)
-    first = start_secret()
-    second = start_secret()
-    assert first != second
-    assert len(bytes.fromhex(first)) == len(bytes.fromhex(second)) == 16
+    generated = {start_secret() for _ in range(3)}
+    assert len(generated) > 1
+    assert all(len(code) == 6 and code.isascii() and code.isdigit() for code in generated)
 
     monkeypatch.setenv("OMEGA_AUTH_SECRET", "configured-secret")
     assert start_secret() == "configured-secret"
