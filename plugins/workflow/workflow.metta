@@ -14,12 +14,11 @@
          (configure pluginWorkflowCustomSkillsDir (joinPath ((memoryDirectory) "workflow" "custom-skills")))
          (let $customrc (make-directory-path (pluginWorkflowCustomSkillsDir)) ())
          (if (not (exists-directory (pluginWorkflowCustomSkillsDir)))
-           (log ERROR "workflow-plugin" (strings-concat ("Could not create custom skills directory: " (pluginWorkflowCustomSkillsDir)", only core skills are available")))
+           (log ERROR "workflow-plugin" (strings-concat ("Could not create custom skills directory: " (pluginWorkflowCustomSkillsDir) ", only core skills are available")))
            ())
          (configure pluginWorkflowMemoryDir (joinPath ((memoryDirectory) "workflow" "space")))
          (log INFO "workflow-plugin" (strings-concat ("Creating working directory: " (pluginWorkflowMemoryDir))))
-         (let $rc (make-directory-path (pluginWorkflowMemoryDir)) ())
-         (if (exists-directory (pluginWorkflowMemoryDir))
+         (if (py-call (fileio.prepare_workflow_directory (memoryDirectory) (pluginWorkflowMemoryDir)))
            (progn
              (log INFO "workflow-plugin" "Adding plugin's skills")
              (add-skill workflow-load-skills "Load existing workflow skills into the active context" (workflow_name))
@@ -27,7 +26,7 @@
              (add-skill workflow-refresh-list "Re-read available workflows from disk; use when a workflow was added or is missing from the list" ())
              (workflow-refresh-list)
              ())
-           $rc)))))
+           (Error (_loadOmegaPlugin) "Workflow working directory is unavailable. Set pluginWorkflowMemoryDir to a directory beneath memoryDirectory without symbolic links."))))))
 
 ;; ============ WORKFLOW LOADER ============
 
@@ -36,45 +35,75 @@
      $dir
      (empty)))
 
-;; Validate name
-; TODO: calling Python validation code is replaced by stub.
-; Can be returned back when https://github.com/trueagi-io/PeTTa/issues/196 is
-; fixed.
-(= (valid-file-or-folder-name $filename) True)
+(= (valid-file-or-folder-name $name)
+   (py-call (fileio.validate_file_or_folder_name $name)))
 
-;!(import! &self utils.py)
-
-;(= (valid-file-or-folder-name $filename)
-;   (if (== (strings-concat ("valid")) (py-call
-;   (utils.validate_file_or_folder_name(strings-concat ($filename)))))
-;       True
-;       False))
+(= (file-or-folder-name-error $kind)
+   (strings-concat ("ERROR: invalid " $kind
+                    ". Use 1 to 128 characters, start with an ASCII letter or digit, "
+                    "and use only a-z, A-Z, 0-9, _, -, and . without consecutive dots (..).")))
 
 (= (core-skills-dir) (get-existing-dir (pluginWorkflowCoreSkillsDir)))
 
-;; custom skill overrides the core skill with the same name
+;; The configured root is trusted. Only direct directories and plain workflow
+;; files beneath it are eligible for discovery and loading.
+(= (workflow-symlink $path)
+   (empty-to-bool (translatePredicate (read_link $path $_link $_target))))
+
+;; Directory entries are strings. MeTTa callers can also pass an unquoted name.
+(= (listed-workflow $base $name)
+   (let $entry (if (== (get-metatype $name) Symbol) (swrite $name) $name)
+     (if (and (exists-directory $base) (is-alpha-member $entry (directory-dirs $base)))
+       (not (or (workflow-symlink (joinPath ($base $entry "SKILL.md")))
+                (workflow-symlink (joinPath ($base $entry "skill.metta")))))
+       False)))
+
+(= (valid-workflow-in $base $name)
+   (and (listed-workflow $base $name)
+        (== (string_length (workflow-load-problem (joinPath ($base $name)))) 0)))
+
+;; Custom skill overrides core skill with the same name.
+;; If a custom override is invalid and a valid core skill exists, log an error
+;; and fall back to the core skill; otherwise keep the custom skill.
 (= (workflow-dir $name)
-   (if (exists-file (joinPath ((pluginWorkflowCustomSkillsDir) $name "SKILL.md")))
-     (pluginWorkflowCustomSkillsDir)
-     (core-skills-dir)))
+   (let* (($custom (pluginWorkflowCustomSkillsDir))
+          ($core (core-skills-dir))
+          ($entry (if (== (get-metatype $name) Symbol) (swrite $name) $name))
+          ($custom-skill (joinPath ($custom $entry))))
+     (if (and (exists-directory $custom)
+              (or (exists-directory $custom-skill) (workflow-symlink $custom-skill)))
+       (if (valid-workflow-in $custom $name)
+         $custom
+         (if (valid-workflow-in $core $name)
+           (progn
+             (log ERROR "workflow-plugin"
+                  (strings-concat ("Custom skill '" $entry "' is invalid; falling back to core skill in " $core)))
+             $core)
+           $custom))
+       $core)))
 
 (= (workflow-load-skills $name)
    (let $active (get-state &workflow_active_name)
      (if (== $active "")
-       (if (not (valid-file-or-folder-name  $name))
-         (Error (quote (workflow-load-skills $name)) (strings-concat ("ERROR: invalid workflow name: " $name)))
-         (let $path (joinPath ((workflow-dir $name) $name "SKILL.md"))
-           (if (not (exists-file $path))
-             (Error (quote (workflow-load-skills $name)) (strings-concat ("ERROR: skill file not found: " $path ". Try to call workflow-refresh-list")))
-             (let $content (read-file $path)
-               (progn
-                 (log INFO "workflow-plugin" (strings-concat ("Loading workflow skills for: " $name)))
-                 (add-prompt-extension workflow_active_skills (active-skills $content))
-                 (add-workflow-skills $name)
-                 (change-state! &workflow_active_name $name)
-                 (send (strings-concat ("Loaded workflow: " $name
-                                        ". Instructions active in context until completion.")))
-                 )))))
+       (if (not (valid-file-or-folder-name $name))
+         (Error (quote (workflow-load-skills $name)) (file-or-folder-name-error "workflow name"))
+         (let $base (workflow-dir $name)
+           (if (not (listed-workflow $base $name))
+             (Error (quote (workflow-load-skills $name)) "ERROR: invalid workflow name")
+             (let $path (joinPath ($base $name "SKILL.md"))
+               (if (not (exists-file $path))
+                 (Error (quote (workflow-load-skills $name)) (strings-concat ("ERROR: skill file not found: " $path ". Try to call workflow-refresh-list")))
+                 (let $problem (workflow-load-problem (joinPath ($base $name)))
+                   (if (> (string_length $problem) 0)
+                     (Error (quote (workflow-load-skills $name)) (strings-concat ("ERROR: cannot load workflow " $name ": " $problem)))
+                     (let $content (read-file $path)
+                       (progn
+                         (log INFO "workflow-plugin" (strings-concat ("Loading workflow skills for: " $name)))
+                         (add-prompt-extension workflow_active_skills (active-skills $content))
+                         (add-workflow-skills $name)
+                         (change-state! &workflow_active_name $name)
+                         (send (strings-concat ("Loaded workflow: " $name
+                                                ". Instructions active in context until completion."))))))))))))
        (Error (quote (workflow-load-skills $name)) (strings-concat ("ERROR: There is an active workflow: " $active ". Unload it before loading new one"))))))
 
 (= (workflow-unload-skills)
@@ -114,40 +143,33 @@
      (remove-prompt-extension workflow_active_skills)
      (add-prompt-extension workflow_active_skills $content)))
 
-;;========================== Functions to load workflow description =======================
-;; returns workflow name and its description, custom skills override core skills with the same name
-(= (workflow-list-available)
-   (let*  ( ($base (core-skills-dir))
-          ($builtin (collect-description (filter-shadowed (directory-dirs $base)) $base ()))
-          ($custom (pluginWorkflowCustomSkillsDir)))
-     (if (exists-directory $custom)
-       (collect-description (directory-dirs $custom) $custom $builtin)
-       $builtin)))
+;;========================== Functions to list available workflows =======================
+;; Returns the prompt text listing the workflows in $base, built from the
+;; frontmatter of their SKILL.md files, or an empty string when there are none.
+(= (workflow-catalog $base)
+   (py-call (skill_catalog.catalog_prompt $base)))
 
-;; drops core skills overridden by custom skills with the same name
-(= (filter-shadowed ()) ())
-(= (filter-shadowed (cons $first $tail))
-   (let $rest (filter-shadowed $tail)
-     (if (exists-file (joinPath ((pluginWorkflowCustomSkillsDir) $first "SKILL.md")))
-       $rest
-       (cons-atom $first $rest))))
+(= (workflow-catalog $base $custom)
+   (py-call (skill_catalog.catalog_prompt $base $custom)))
+
+;; Returns why the workflow in $dir may not be loaded, or an empty string when
+;; it may. The rules are the same as for the list of available workflows.
+(= (workflow-load-problem $dir)
+   (py-call (skill_catalog.load_problem $dir)))
 
 ;; re-reads available workflows into the prompt
 (= (workflow-refresh-list)
-   (let $text (join (newline) (cons-atom "Available workflows: " (workflow-list-available)))
+   (let $text (workflow-catalog (core-skills-dir) (pluginWorkflowCustomSkillsDir))
      (progn
        (remove-prompt-extension workflows-available)
-       (add-prompt-extension workflows-available $text))))
+       (if (== (string_length $text) 0)
+         (progn
+           (log WARNING "workflow-plugin" (strings-concat ("No workflows found in " (core-skills-dir) " or " (pluginWorkflowCustomSkillsDir))))
+           True)
+         (add-prompt-extension workflows-available $text)))))
 
-;; collects workflow description from description.txt
-(= (collect-description () $base $acc) $acc)
-(= (collect-description (cons $first $tail) $base $acc)
-   (let*  (($path  (joinPath ($base $first "description.txt")))
-           ($rest (collect-description $tail $base $acc)))
-     (if (exists-file $path)
-       (cons-atom (strings-concat ($first ": " (read-file $path))) $rest)
-       $rest)))
-
+;; Lists the names of the directories directly in $dir that may hold a
+;; workflow: valid names only, and no symbolic links.
 ( = (directory-files $dir)
    (progn (translatePredicate (directory_files $dir $files))
           $files)
@@ -165,9 +187,9 @@
           (let* (
                  ($fullpath (joinPath ($dir $first)))
                  ($rest     (filter-dirs $tail $dir)))
-            (if (or (== $first ".") (== $first ".."))
+            (if (not (valid-file-or-folder-name $first))
               $rest
-              (if (exists-directory $fullpath)
+              (if (and (exists-directory $fullpath) (not (workflow-symlink $fullpath)))
                 (cons-atom $first $rest)
                 $rest))
             )
