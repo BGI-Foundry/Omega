@@ -302,7 +302,7 @@ def test_migration_recovery_links_use_release_tag(docker_root, interrupted):
         if line.startswith("Recovery instructions: ")
     ]
     expected = (
-        "https://github.com/singnet/Omega/blob/v0.1.22/"
+        "https://github.com/BGI-Foundry/Omega/blob/v0.1.22/"
         "docs/reference-memory-migration.md#recovering-an-interrupted-memory-migration"
     )
     assert links == [expected] * (2 if interrupted else 1)
