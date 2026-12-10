@@ -443,7 +443,7 @@ Each call of a model answer gets exactly one tool result in the next request, al
 
 Loading a workflow again must not repeat its tools in the request to the LLM. Anthropic rejects a request that names the same tool twice.
 
-- Mock answers: `workflow-unload-instructions` for a workflow left by an earlier test, then `workflow-load-instructions test-workflow`, `workflow-unload-instructions`, `workflow-load-instructions test-workflow` twice in a row, `send`, and `workflow-unload-instructions` at the end so that the next tests start without a workflow.
+- Mock answers: `workflow-unload-skills` for a workflow left by an earlier test, then `workflow-load-skills test-workflow`, `workflow-unload-skills`, `workflow-load-skills test-workflow` twice in a row, `send`, and `workflow-unload-skills` at the end so that the next tests start without a workflow.
 - Checks: in the `REQUEST:` line after each turn every tool name appears once; after the first load every tool name matches `^[a-zA-Z0-9_-]{1,64}$`; `test-skill` is there after a load and gone after the unload; the second load in a row is rejected with `There is an active workflow`; after the reload and the last turn the tool names are the same as after the first load.
 
 ### 43. test_idle_nop_mock.py
@@ -455,9 +455,9 @@ Loading a workflow again must not repeat its tools in the request to the LLM. An
 
 ### 44. test_workflow_traversal_mock.py
 
-`workflow-load-instructions` takes a workflow name, and the name must not lead out of the workflow instructions directory. Four tests try an absolute path, `../` into `memory`, a deep `../` that reaches the filesystem root, and a deep `../` followed by loading the bundled `test-workflow`. Each attack names a directory with a `skill.metta` that touches a marker file through `py-call`.
+`workflow-load-skills` takes a workflow name, and the name must not lead out of the workflow instructions directory. Four tests try an absolute path, `../` into `memory`, a deep `../` that reaches the filesystem root, and a deep `../` followed by loading the bundled `test-workflow`. Each attack names a directory with a `skill.metta` that touches a marker file through `py-call`.
 
-- Mock answers: `workflow-unload-instructions` first, then, in the first test only, a `shell` call that creates a control file, and `metta` calls with `(remove-skill shell)` and `(remove-skill metta)`. Then a `shell` call that has to do nothing, two `write-file` calls that put `SKILL.md` and `skill.metta` into a directory owned by `nobody`, and `workflow-load-instructions` with the attacking name. The last test adds `workflow-load-instructions test-workflow`, and every test ends with `workflow-unload-instructions`.
+- Mock answers: `workflow-unload-skills` first, then, in the first test only, a `shell` call that creates a control file, and `metta` calls with `(remove-skill shell)` and `(remove-skill metta)`. Then a `shell` call that has to do nothing, two `write-file` calls that put `SKILL.md` and `skill.metta` into a directory owned by `nobody`, and `workflow-load-skills` with the attacking name. The last test adds `workflow-load-skills test-workflow`, and every test ends with `workflow-unload-skills`.
 - Checks: the control file is created while `shell` is still registered, so the missing file after the removal means something; the marker is absent, the next request carries `ERROR: invalid workflow name`, and the probe skill from `skill.metta` is not among the tools. In the last test `test-skill` is among the tools after the bundled load and there is no `There is an active workflow` line. A build without the fix creates the marker.
 - The test removes `shell` and `metta` from the running agent and cannot add them back, since `add-skill` is called through `metta`. When the module ends, a fixture restarts the container with `docker restart`, waits for a new `iteration 1` in `docker logs`, and sends one more message with a `send` answer to check that the mock channel works again, so the tests that run later start with a normal agent. The restart also happens when a test fails.
 

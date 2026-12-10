@@ -8,7 +8,8 @@
 !(import! &self ./plugins/workflow/workflow)
 !(import! &self ../plugins/workflow/skill_catalog.py)
 
-(= (pluginWorkflowInstructionsDir) (get-state &test-instructions-dir))
+(= (pluginWorkflowCoreSkillsDir) (get-state &test-skills-dir))
+(= (pluginWorkflowCustomSkillsDir) (joinPath ((projectRootDirectory) "tests" "res" "no-custom-skills")))
 
 (= (send $msg)
    (progn (change-state! &test-workflow-message $msg) ()))
@@ -19,34 +20,34 @@
    (expression-count-item (getSkills) (test-skill "Test skill to demonstrate workflow by sending message to the user" (message))))
 
 (= (rejected-workflow $name)
-   (let $results (collapse (workflow-load-instructions $name))
+   (let $results (collapse (workflow-load-skills $name))
      (= ((Error $_ "ERROR: invalid workflow name")) $results)))
 
 (= (invalid-workflow-rejected $name)
-   (let $results (collapse (workflow-load-instructions $name))
+   (let $results (collapse (workflow-load-skills $name))
      (let ((Error $_ $message)) $results
        (and (contains-text $message "ERROR: invalid workflow name")
             (contains-text $message "start with an ASCII letter or digit")))))
 
 ;; Verify each fixture is a real link to an existing target before exercising
 ;; discovery and loading through the same entry points used by the agent.
-!(change-state! &test-instructions-dir (joinPath ((projectRootDirectory) "tests" "res" "workflow-links")))
+!(change-state! &test-skills-dir (joinPath ((projectRootDirectory) "tests" "res" "workflow-links")))
 (= (fixture-link-exists $relative)
-   (let $path (joinPath ((instructionsDir) $relative))
+   (let $path (joinPath ((core-skills-dir) $relative))
      (and (workflow-symlink $path) (or (exists-file $path) (exists-directory $path)))))
 !(test (fixture-link-exists "linked-directory") True)
 !(test (fixture-link-exists "linked-instructions/SKILL.md") True)
 !(test (fixture-link-exists "linked-skills/skill.metta") True)
 !(test (fixture-link-exists "linked-tools/skill.metta") True)
 ;; none of the linked fixtures is listed
-!(test (string_length (workflow-catalog (instructionsDir))) 0)
+!(test (string_length (workflow-catalog (core-skills-dir))) 0)
 !(test (rejected-workflow "linked-directory") True)
 !(test (rejected-workflow "linked-instructions") True)
 !(test (rejected-workflow "linked-skills") True)
 !(test (rejected-workflow "linked-tools") True)
 
 ;; No shell or metta skills are registered in this fixture.
-!(change-state! &test-instructions-dir (joinPath ((projectRootDirectory) "plugins" "workflow" "instructions")))
+!(change-state! &test-skills-dir (joinPath ((projectRootDirectory) "plugins" "workflow" "core-skills")))
 !(test (invalid-workflow-rejected "../../../memory/workflow_space") True)
 !(test (invalid-workflow-rejected "./test-workflow") True)
 !(test (invalid-workflow-rejected "test-workflow;") True)
@@ -59,21 +60,21 @@
     (expression-count-item (getSkills) (research-step "Mark research step done" (research_name step result next_action)))
     (expression-count-item (getSkills) (research-checkpoint "Pause for user approval" (researchname message)))
     (expression-count-item (getSkills) (research-complete "Finish research and unload workflow" (researchname)))
-    (expression-count-item (getSkills) (load-research-dynamic-instructions " Load a generated file into active context" (researchname_in_quotes filename_in_quotes)))
+    (expression-count-item (getSkills) (load-research-dynamic-skills " Load a generated file into active context" (researchname_in_quotes filename_in_quotes)))
     (expression-count-item (getSkills) (research-write-file "Write a UTF-8 file inside an existing research project" (research_name relative_path content)))
     (expression-count-item (getSkills) (researchDir "Get research directory" ()))))
 
 !(test (progn
-         (collapse (workflow-load-instructions "test-workflow"))
+         (collapse (workflow-load-skills "test-workflow"))
          (count-test-skill))
        1)
 
-!(test (let $res (collapse (workflow-load-instructions test-workflow))
+!(test (let $res (collapse (workflow-load-skills test-workflow))
          (= (cons (cons Error (cons $_ $error)) ()) $res))
        True)
 
 !(test (progn
-         (collapse (workflow-load-instructions test-workflow))
+         (collapse (workflow-load-skills test-workflow))
          (count-test-skill))
        1)
 
@@ -83,37 +84,37 @@
        1)
 
 !(test (progn
-         (collapse (workflow-unload-instructions))
+         (collapse (workflow-unload-skills))
          (count-test-skill))
        0)
 
 !(test (progn
-         (collapse (workflow-load-instructions test-workflow))
+         (collapse (workflow-load-skills test-workflow))
          (count-test-skill))
        1)
 
 !(test (progn
-         (collapse (workflow-unload-instructions))
+         (collapse (workflow-unload-skills))
          (count-test-skill))
        0)
 
 !(test (progn
-         (collapse (workflow-load-instructions research-workflow))
+         (collapse (workflow-load-skills research-workflow))
          (count-research-skills))
        (1 1 1 1 1 1 1))
 
 !(test (progn
-         (collapse (workflow-unload-instructions))
+         (collapse (workflow-unload-skills))
          (count-research-skills))
        (0 0 0 0 0 0 0))
 
 !(test (progn
-         (collapse (workflow-load-instructions research-workflow))
+         (collapse (workflow-load-skills research-workflow))
          (count-research-skills))
        (1 1 1 1 1 1 1))
 
 !(test (progn
-         (collapse (workflow-unload-instructions))
+         (collapse (workflow-unload-skills))
          (count-research-skills))
        (0 0 0 0 0 0 0))
 
@@ -194,7 +195,7 @@
 !(test (contains-text (workflow-load-problem "./tests/res/workflows/legacy-long-file") "description.txt") False)
 
 ; the list tells the agent how to load a workflow and which value to pass
-!(test (contains-text (fixture-catalog) "call `workflow-load-instructions <workflow_name>`") True)
+!(test (contains-text (fixture-catalog) "call `workflow-load-skills <workflow_name>`") True)
 !(test (contains-text (fixture-catalog) "the value of that skill's `<name>` field") True)
 
 ; no workflows give no list at all
@@ -242,7 +243,7 @@
 (= (shell $command)
    (progn (change-state! &test-shell-called True) "Unexpected shell call"))
 
-!(collapse (workflow-load-instructions research-workflow))
+!(collapse (workflow-load-skills research-workflow))
 (= (test-research-path $folder $file) (joinPath ((researchDir) $folder $file)))
 
 !(research-start "study.v0.2" "Research topic")
@@ -271,21 +272,21 @@
 !(research-write-file "study.v0.2" "02_plan.md" "Approved plan")
 !(research-write-file "study.v0.2" "runs/result.txt" "Saved result")
 !(test (read-file (test-research-path "study.v0.2" "runs/result.txt")) "Saved result")
-!(load-research-dynamic-instructions "study.v0.2" "02_plan.md")
-!(test (prompt-extension workflow_active_instructions) "Approved plan")
+!(load-research-dynamic-skills "study.v0.2" "02_plan.md")
+!(test (prompt-extension workflow_active_skills ) "Approved plan")
 
-!(load-research-dynamic-instructions "../outside" "plan.md")
+!(load-research-dynamic-skills "../outside" "plan.md")
 !(test (contains-text (get-state &test-workflow-message) "ERROR: invalid research name") True)
-!(load-research-dynamic-instructions "study.v0.2" "../fixture.md")
+!(load-research-dynamic-skills "study.v0.2" "../fixture.md")
 !(test (contains-text (get-state &test-workflow-message) "ERROR: invalid filename") True)
 
 (= (test-external-file) (joinPath ((pluginWorkflowMemoryDir) "fixture.md")))
 !(write-file (test-external-file) "External fixture")
 !(py-call (os.symlink (test-external-file) (test-research-path "study.v0.2" "external.md")))
 !(test (exists-file (test-research-path "study.v0.2" "external.md")) True)
-!(load-research-dynamic-instructions "study.v0.2" "external.md")
+!(load-research-dynamic-skills "study.v0.2" "external.md")
 !(test (contains-text (get-state &test-workflow-message) "ERROR: path traversal rejected") True)
-!(test (prompt-extension workflow_active_instructions) "Approved plan")
+!(test (prompt-extension workflow_active_skills ) "Approved plan")
 
 ;; An existing file in place of a required directory must prevent topic writes.
 !(make-dirs (joinPath ((researchDir) "blocked")))

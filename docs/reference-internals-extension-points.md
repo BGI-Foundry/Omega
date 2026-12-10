@@ -15,7 +15,9 @@ Full walkthrough: [tutorial-03-writing-a-custom-tool.md](./tutorial-03-writing-a
 
 ## Add a skill
 
-A skill is a directory in `plugins/workflow/instructions`, or in the directory set by `pluginWorkflowInstructionsDir`. Its `SKILL.md` is in the [Agent Skills](https://agentskills.io/specification) format: the `description` in its YAML frontmatter is what the agent sees in the list of workflows, and the Markdown after the frontmatter holds the instructions. The optional `skill.metta` declares the tools of the skill with `(skill ...)` entries and defines them. The workflow plugin lists the skill when the agent starts or after `workflow-refresh-list`, and the agent loads it with `workflow-load-instructions`. A skill whose frontmatter has no `description`, or that is too big for the prompt, is neither listed nor loaded. [plugins/workflow/README.md](../plugins/workflow/README.md) describes the files, and [research-workflow](../plugins/workflow/instructions/research-workflow) is a complete example.
+Each skill has its own directory. Omega ships core skills in `pluginWorkflowCoreSkillsDir` (default `plugins/workflow/core-skills`). Put custom skills in `pluginWorkflowCustomSkillsDir` (default `<memoryDirectory>/workflow/custom-skills`). A custom skill overrides a core skill with the same directory name.
+
+Its `SKILL.md` is in the [Agent Skills](https://agentskills.io/specification) format: the `description` in its YAML frontmatter is what the agent sees in the list of workflows, and the Markdown after the frontmatter holds the instructions. The optional `skill.metta` declares the tools of the skill with `(skill ...)` entries and defines them. The workflow plugin lists the skill when the agent starts or after `workflow-refresh-list`, and the agent loads it with `workflow-load-skills`. A skill whose frontmatter has no `description`, or that is too big for the prompt, is neither listed nor loaded. [plugins/workflow/README.md](../plugins/workflow/README.md) describes the files, and [research-workflow](../plugins/workflow/core-skills/research-workflow) is a complete example.
 
 ## Add a channel
 

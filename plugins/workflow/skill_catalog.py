@@ -9,7 +9,7 @@ description is kept in one place only.
 A workflow is left out of the list when its SKILL.md cannot be read, its
 frontmatter cannot be parsed, it has no description, or it is too big for the
 prompt: a description over 1024 characters or a file over 500 lines. The same
-rules decide whether workflow-load-instructions may load it, because a loaded
+rules decide whether workflow-load-skills may load it, because a loaded
 workflow keeps its whole SKILL.md in the prompt. Problems with the name are
 only logged as warnings. A broken file is skipped and the other workflows are
 still listed. Every problem is logged with the path of the SKILL.md file.
@@ -55,7 +55,7 @@ _PLAIN_VALUE_LINE = re.compile(r"^([A-Za-z0-9_-]+):[ \t]+([^'\"|>].*?)\s*$")
 
 PROMPT_HEADER = (
     "The following skills provide specialized instructions for specific tasks.\n"
-    "When a task matches a skill's description, call `workflow-load-instructions <workflow_name>`\n"
+    "When a task matches a skill's description, call `workflow-load-skills <workflow_name>`\n"
     "replacing `<workflow_name>` with the value of that skill's `<name>` field."
 )
 
@@ -65,7 +65,7 @@ class CatalogEntry:
     """One workflow as the agent sees it before loading it.
 
     `name` is the directory name, because that is the name
-    workflow-load-instructions accepts. Build entries with `read_entry`, which
+    workflow-load-skills accepts. Build entries with `read_entry`, which
     guarantees a non-empty description within the size limits."""
     name: str
     description: str
@@ -195,35 +195,67 @@ def read_entry(skill_dir: str) -> Union[CatalogEntry, Rejected]:
     return CatalogEntry(directory, description)
 
 
-def read_catalog(base_dir: str) -> list[CatalogEntry]:
-    """Read the entries of all workflows in base_dir, sorted by name. A
-    workflow is a direct subdirectory with a valid name that is not a symbolic
-    link and contains a SKILL.md file; other entries are ignored. Every
-    workflow left out is logged as an error."""
+def read_catalog(base_dir: str, custom_dir: Optional[str] = None) -> list[CatalogEntry]:
+    """Read the entries of all workflows in base_dir (and optional custom_dir
+    overriding base_dir), sorted by name. A workflow is a direct subdirectory
+    with a valid name that is not a symbolic link and contains a SKILL.md file;
+    other entries are ignored. Every workflow left out is logged as an error.
+
+    When a custom skill with the same name as a core skill is valid, it
+    overrides the core skill. When it is invalid (or a symbolic link), an error
+    is logged and the valid core skill is kept as a fallback.
+    """
+    core_entries = _read_dir_entries(base_dir)
+    if not custom_dir or not os.path.isdir(custom_dir):
+        return sorted(core_entries.values(), key=lambda e: e.name)
+
+    custom_entries = _read_dir_entries(custom_dir, fallback_names=set(core_entries))
+    merged = core_entries
+    merged.update(custom_entries)
+    return sorted(merged.values(), key=lambda e: e.name)
+
+
+def _read_dir_entries(
+    base_dir: str,
+    fallback_names: Optional[set[str]] = None,
+) -> dict[str, CatalogEntry]:
     try:
         names = sorted(os.listdir(base_dir))
     except OSError as e:
         logger.error(f"Cannot list workflows in {base_dir}: {e.strerror or e}")
-        return []
-    entries = []
+        return {}
+    entries = {}
     for name in names:
         skill_dir = os.path.join(base_dir, name)
-        if (not validate_file_or_folder_name(name) or os.path.islink(skill_dir)
-                or not os.path.isdir(skill_dir)
-                or not os.path.lexists(os.path.join(skill_dir, SKILL_FILE))):
+        if not validate_file_or_folder_name(name):
+            continue
+        if os.path.islink(skill_dir):
+            if fallback_names and name in fallback_names:
+                logger.error(
+                    f"Skipping custom workflow {skill_dir}: symbolic links are not allowed; "
+                    f"falling back to core skill '{name}'"
+                )
+            continue
+        if not os.path.isdir(skill_dir) or not os.path.lexists(os.path.join(skill_dir, SKILL_FILE)):
             continue
         result = read_entry(skill_dir)
         if isinstance(result, Rejected):
-            logger.error(f"Skipping workflow {result.message()}")
+            if fallback_names and name in fallback_names:
+                logger.error(
+                    f"Skipping custom workflow {result.message()}; "
+                    f"falling back to core skill '{name}'"
+                )
+            else:
+                logger.error(f"Skipping workflow {result.message()}")
         else:
-            entries.append(result)
+            entries[result.name] = result
     return entries
 
 
-def catalog_prompt(base_dir: str) -> str:
-    """Return the prompt text that lists the workflows in base_dir, or an empty
-    string when there are none."""
-    entries = read_catalog(str(base_dir))
+def catalog_prompt(base_dir: str, custom_dir: Optional[str] = None) -> str:
+    """Return the prompt text that lists the workflows in base_dir (and optional
+    custom_dir), or an empty string when there are none."""
+    entries = read_catalog(str(base_dir), str(custom_dir) if custom_dir else None)
     if not entries:
         return ""
     skills = "\n".join(entry.to_prompt() for entry in entries)
