@@ -35,20 +35,9 @@ class LlmMockAgent:
         if len(user) > 0:
             body = user[-1].content
 
-            # The agent escapes punctuation that would confuse its s-exp
-            # parser ('->_apostrophe_, "->_quote_, \n->_newline_) before
-            # the text reaches chat(). set_answer stores the literal
-            # prompt key, so try the raw body first, then the normalized
-            # form so prompts with quotes/apostrophes/newlines still match.
-            def normalize(text):
-                return (text
-                        .replace("_apostrophe_", "'")
-                        .replace("_quote_", '"')
-                        .replace("_newline_", "\n"))
-
             text = _STEP_PREFIX.sub("", body, count=1)
             with self._lock:
-                answer = self._answers.get(text) or self._answers.get(normalize(text))
+                answer = self._answers.get(text)
 
             if not answer:
                 # IRC may deliver multiple PRIVMSGs in one agent iteration; the
@@ -61,7 +50,7 @@ class LlmMockAgent:
                         continue
                     prompt = fragment.split(": ", 1)[1]
                     with self._lock:
-                        a = self._answers.get(normalize(prompt)) or self._answers.get(prompt)
+                        a = self._answers.get(prompt)
                     if a:
                         answer = a
 
