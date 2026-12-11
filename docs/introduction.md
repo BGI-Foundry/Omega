@@ -134,8 +134,12 @@ channels/telegram.py          Telegram adapter
 channels/slack.py             Slack adapter
 channels/mattermost.py        Mattermost adapter
 
-memory/prompt.txt             system prompt (agent identity + values)
 memory/history.metta          episodic trace (written at runtime)
+
+prompts/prompt.txt            default system prompt (agent identity + values)
+prompts/prompt_ASICloud.txt   provider-specific prompt for ASICloud
+prompts/prompt_OpenRouter.txt provider-specific prompt for OpenRouter
+prompts/prompt_Telegram.txt   Telegram routing instructions prompt extension
 ```
 
 ### The agentic turn
@@ -296,7 +300,7 @@ A skill is a directory with a `SKILL.md` file in the [Agent Skills](https://agen
 
 The word `skill` means a tool in some identifiers from the code: `add-skill`, `remove-skill`, `dynamic-skill`, `getSkills`, `getSkillRules`, `src/skills.metta`, `src/skills.pl`, `skill.metta` with its `(skill ...)` entries, `&workflow_skills`, the `SKILLS:` label in the prompt, and the log lines `Add skill:`. The documentation quotes these names as they are.
 
-The texts the model reads at run time (`memory/prompt*.txt`, `memory/tg_prompt.txt`, the `SKILLS:` section of the prompt, and the workflow `description.txt` files) sometimes use `skill` for a tool as well. The documentation quotes them unchanged.
+The texts the model reads at run time (`prompts/prompt*.txt`, the `SKILLS:` section of the prompt, and the workflow `description.txt` files) sometimes use `skill` for a tool as well. The documentation quotes them unchanged.
 
 ### Channels
 
