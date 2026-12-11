@@ -38,7 +38,7 @@
 
 (= (addTelegramPromptExtension)
    (if (== (commchannel) telegram)
-       (let $path (joinPath ((memoryDirectory) "tg_prompt.txt"))
+       (let $path (joinPath ((projectRootDirectory) "prompts" "prompt_Telegram.txt"))
             (if (exists-file $path)
                 (add-prompt-extension tg-prompt (read-file $path))
                 (progn (log WARN "loop" (TELEGRAM_PROMPT_NOT_FOUND: $path))

@@ -18,6 +18,7 @@ filesystem_policy:
   - /sys/devices/pci*
   # WSL
   - /usr/lib/wsl
+  - /PeTTa/repos/Omega/prompts
   read_write:
   - /PeTTa/repos/Omega/memory
   - /memory-transfer
