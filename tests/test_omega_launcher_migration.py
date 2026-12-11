@@ -21,6 +21,7 @@ import sys
 from pathlib import Path
 
 MEMORY_PATH = "/PeTTa/repos/Omega/memory"
+PROMPTS_PATH = "/PeTTa/repos/Omega/prompts"
 root = Path(os.environ["FAKE_DOCKER_ROOT"])
 volumes = root / "volumes"
 containers = root / "containers"
@@ -163,6 +164,8 @@ if args[:1] == ["run"]:
             script = re.sub(re.escape(target) + r"(?=[/\"'\s;]|$)", str(volume(mounts[target])), script)
         if MEMORY_PATH not in mounts:
             script = script.replace(MEMORY_PATH, str(root / "image-memory"))
+        if PROMPTS_PATH not in mounts:
+            script = script.replace(PROMPTS_PATH, str(root / "image-prompts"))
         environment = os.environ.copy()
         environment["TMPDIR"] = str(root)
         if os.environ.get("FAKE_DOCKER_CP_FAILS") and {"omegaclaw-memory", "omega-memory"} <= sources:
@@ -196,10 +199,12 @@ def docker_root(tmp_path):
     image_memory = root / "image-memory"
     (image_memory / "chroma_db").mkdir(parents=True)
     (image_memory / "history.metta").write_text("")
-    (image_memory / "prompt.txt").write_text("omega prompt\n")
-    (image_memory / "prompt_ASICloud.txt").write_text("omega asicloud prompt\n")
-    (image_memory / "prompt_OpenRouter.txt").write_text("omega openrouter prompt\n")
-    (image_memory / "tg_prompt.txt").write_text("omega telegram prompt\n")
+    image_prompts = root / "image-prompts"
+    image_prompts.mkdir()
+    (image_prompts / "prompt.txt").write_text("omega prompt\n")
+    (image_prompts / "prompt_ASICloud.txt").write_text("omega asicloud prompt\n")
+    (image_prompts / "prompt_OpenRouter.txt").write_text("omega openrouter prompt\n")
+    (image_prompts / "prompt_Telegram.txt").write_text("omega telegram prompt\n")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     docker = bin_dir / "docker"
@@ -341,9 +346,9 @@ def test_first_start_copies_old_memory_except_prompts(docker_root):
     assert _read(new / "chroma_db" / "chroma.sqlite3") == "old long-term memory"
     assert _read(new / ".channel" / "authenticated-user.json") == '{"user": "owner"}'
     assert _read(new / "saved note.txt") == "kept by the agent"
-    assert _read(new / "prompt.txt") == "omega prompt\n"
-    assert _read(new / "prompt_ASICloud.txt") == "omega asicloud prompt\n"
-    assert _read(new / "tg_prompt.txt") == "omega telegram prompt\n"
+    assert not (new / "prompt.txt").exists()
+    assert not (new / "prompt_ASICloud.txt").exists()
+    assert not (new / "tg_prompt.txt").exists()
     assert any("--volume omega-state:/var/lib/omega-state" in call for call in _calls(docker_root))
     assert _started_agent(docker_root)
 
@@ -406,7 +411,32 @@ def test_existing_new_volume_is_left_untouched(docker_root):
     assert _container_state(docker_root, "omegaclaw") == "running"
 
 
-def test_start_replaces_existing_prompts(docker_root):
+def test_start_removes_legacy_prompts_from_memory_volume(docker_root):
+    memory = docker_root / "volumes" / "omega-memory"
+    memory.mkdir()
+    legacy = ["prompt.txt", "prompt_ASICloud.txt", "prompt_OpenRouter.txt", "tg_prompt.txt"]
+    for name in legacy:
+        (memory / name).write_text("old prompt")
+    (memory / "prompt_custom.txt").write_text("user note")
+    (memory / "history.metta").write_text("(kept history)\n")
+
+    result = _launcher(docker_root, "start", "-d", IMAGE)
+
+    assert result.returncode == 0, result.stderr
+    for name in legacy:
+        assert not (memory / name).exists()
+    assert _read(memory / "prompt_custom.txt") == "user note"
+    assert _read(memory / "history.metta") == "(kept history)\n"
+
+
+def test_start_replaces_existing_prompts_on_legacy_image(docker_root):
+    shutil.rmtree(docker_root / "image-prompts")
+    image_memory = docker_root / "image-memory"
+    (image_memory / "prompt.txt").write_text("legacy omega prompt\n")
+    (image_memory / "prompt_ASICloud.txt").write_text("legacy omega asicloud prompt\n")
+    (image_memory / "prompt_OpenRouter.txt").write_text("legacy omega openrouter prompt\n")
+    (image_memory / "tg_prompt.txt").write_text("legacy omega telegram prompt\n")
+
     memory = docker_root / "volumes" / "omega-memory"
     memory.mkdir()
     existing = ["prompt.txt", "prompt_ASICloud.txt", "prompt_OpenRouter.txt", "tg_prompt.txt"]
@@ -417,7 +447,7 @@ def test_start_replaces_existing_prompts(docker_root):
 
     assert result.returncode == 0, result.stderr
     for name in existing:
-        assert _read(memory / name) == _read(docker_root / "image-memory" / name)
+        assert _read(memory / name) == _read(image_memory / name)
 
 
 def test_without_old_volume_agent_starts_on_image_memory(docker_root):
@@ -577,14 +607,14 @@ def test_failed_file_copy_restores_previous_state(docker_root):
     assert not _started_agent(docker_root)
 
 
-def test_telegram_prompt_comes_from_image(docker_root):
+def test_telegram_prompt_is_not_copied_from_old_volume(docker_root):
     old = _install_omegaclaw(docker_root)
     (old / "tg_prompt.txt").write_text("dev build telegram prompt\n")
 
     result = _launcher(docker_root, "start", "-d", IMAGE)
 
     assert result.returncode == 0, result.stderr
-    assert _read(docker_root / "volumes" / "omega-memory" / "tg_prompt.txt") == "omega telegram prompt\n"
+    assert not (docker_root / "volumes" / "omega-memory" / "tg_prompt.txt").exists()
 
 
 def test_image_without_omega_memory_layout_aborts(docker_root):
@@ -620,7 +650,7 @@ def test_interrupted_copy_is_redone(docker_root):
     assert result.returncode == 0, result.stderr
     assert _read(new / "history.metta") == "(old history)\n"
     assert _read(new / "chroma_db" / "chroma.sqlite3") == "old long-term memory"
-    assert _read(new / "prompt.txt") == "omega prompt\n"
+    assert not (new / "prompt.txt").exists()
     assert (old / ".migrated-to-omega").exists()
     assert _started_agent(docker_root)
 
@@ -781,7 +811,7 @@ def test_run_interrupted_before_the_image_files_is_redone(docker_root):
 
     assert result.returncode == 0, result.stderr
     assert _read(new / "history.metta") == "(old history)\n"
-    assert _read(new / "prompt.txt") == "omega prompt\n"
+    assert not (new / "prompt.txt").exists()
     assert _started_agent(docker_root)
 
 
