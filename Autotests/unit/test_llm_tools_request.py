@@ -112,6 +112,10 @@ def function_call(item_id, name, arguments):
               arguments=arguments, status="completed")
 
 
+def response_item(fields):
+    return NS(**fields, model_dump=lambda **kwargs: fields.copy())
+
+
 def responses_response(output, status):
     return NS(
         id="resp_0c889d49c22b6f01006abbb943f13487d282b88815139a52",
@@ -284,6 +288,67 @@ def test_responses_sends_converted_tool_fields():
     make_openai(create).chat(make_request())
     assert create.calls[0]["tools"] == [responses_form(t) for t in TOOLS]
     assert create.calls[0]["tool_choice"] == "required"
+
+
+@pytest.mark.parametrize("call_ids", [("call_first",), ("call_first", "call_second")],
+                         ids=["single", "parallel"])
+def test_responses_replays_ordered_output_with_original_call_ids(call_ids):
+    output = []
+    for call_id in call_ids:
+        output.extend([
+            dict(type="reasoning", id=f"rs_{call_id}", summary=[], encrypted_content=f"opaque-{call_id}"),
+            dict(type="function_call", id=f"fc_{call_id}", call_id=call_id,
+                 name="nop", arguments="{}", status="completed"),
+        ])
+    raw = responses_response([response_item(item) for item in output], "completed")
+    provider = make_openai(FakeCreate(raw))
+    request = make_request()
+    response = P._validate_response(request, provider.chat(request))
+    assert [call.id for call in response.calls] == list(call_ids)
+
+    request.add_message(P.llmResponseMessage(response))
+    for call in response.calls:
+        request.add_message(P.llmToolCallResponseMessage("tool", call.id, "done"))
+
+    assert provider.convert_request(request)["input"][2:] == output + [
+        dict(type="function_call_output", call_id=call_id, output="done")
+        for call_id in call_ids
+    ]
+
+
+def test_responses_keeps_locally_constructed_calls_alongside_replay():
+    reasoning = dict(type="reasoning", id="rs_local", summary=[], encrypted_content="opaque")
+    raw = responses_response([response_item(reasoning)], "incomplete")
+    raw.incomplete_details = NS(reason="max_output_tokens")
+    provider = make_openai(FakeCreate(raw))
+    request = make_request()
+    response = provider.chat(request)
+    assert response.output_limit_reached
+    assert P.llmResponseIsEmpty(response)
+
+    call = P.LLMToolCall().with_id("call_local").with_name("nop").with_arguments({})
+    response.add_tool_call(call)
+    request.add_message(P.llmResponseMessage(response))
+    request.add_message(P.llmToolCallResponseMessage("tool", call.id, "done"))
+    assert provider.convert_request(request)["input"][2:] == [
+        reasoning,
+        dict(type="function_call", call_id="call_local", name="nop", arguments="{}"),
+        dict(type="function_call_output", call_id="call_local", output="done"),
+    ]
+
+
+def test_response_handoff_preserves_chat_completions_conversion(chat_provider):
+    call = P.LLMToolCall().with_id("call_generic").with_name("nop").with_arguments({})
+    response = P.LLMResponse().add_tool_call(call)
+    request = make_request()
+    request.add_message(P.llmToolCallMessage("assistant", response.calls, "[TOOL CALL]"))
+    expected = chat_provider.convert_request(request)
+
+    request.messages[-1] = P.llmResponseMessage(response)
+    assert chat_provider.convert_request(request) == expected
+    response.provider_data = {"openai_responses": [dict(type="reasoning", id="rs_opaque")]}
+    request.messages[-1] = P.llmResponseMessage(response)
+    assert chat_provider.convert_request(request) == expected
 
 
 def registered_providers(monkeypatch):

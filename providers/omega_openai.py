@@ -33,7 +33,12 @@ class OpenAIProviderImpl(llm.AIProvider):
 
     def convert_message(self, message: LLMMessage) -> [dict]:
         if isinstance(message, LLMToolCallMessage):
-            return [self.convert_tool_call(call) for call in message.calls]
+            output = (message.provider_data or {}).get("openai_responses", ())
+            items = [item.model_dump(mode="json", exclude_none=True) for item in output]
+            call_ids = {item.call_id for item in output if item.type == "function_call"}
+            # Only calls created locally need to be serialized from the native message.
+            return items + [self.convert_tool_call(call) for call in message.calls
+                            if call.id not in call_ids]
         elif isinstance(message, LLMToolCallResponseMessage):
             return [{
                 "type": "function_call_output",
@@ -112,12 +117,14 @@ class OpenAIProviderImpl(llm.AIProvider):
 
         response =  LLMResponse()
         output = raw.output or []
+        if output:
+            response.provider_data = {"openai_responses": output}
 
         for item in output:
             if item.type != "function_call":
                 continue
             tool_call = item
-            tc = LLMToolCall().with_name(tool_call.name).with_id(tool_call.id)
+            tc = LLMToolCall().with_name(tool_call.name).with_id(tool_call.call_id)
             try:
                 arguments = json.loads(tool_call.arguments)
             except json.JSONDecodeError as error:

@@ -125,6 +125,7 @@ class LLMToolCallMessage(LLMMessage):
     def __init__(self):
         super().__init__()
         self.calls: [LLMToolCall] = []
+        self.provider_data = None
 
     def with_calls(self, calls):
         self.calls = calls
@@ -185,6 +186,7 @@ class LLMResponse:
     def __init__(self):
         self.calls: List[LLMToolCall] = []
         self.error = None
+        self.provider_data = None
         self.output_limit_reached = False
         self.limit_notice = ""
 
@@ -300,6 +302,12 @@ def llmToolCallMessage(role, calls: [LLMToolCall], content):
     return (LLMToolCallMessage().with_role(role)
                                 .with_calls(calls)
                                 .with_content(content))
+
+def llmResponseMessage(response: LLMResponse) -> LLMToolCallMessage:
+    """Build the assistant tool-call message with any provider-owned output."""
+    message = llmToolCallMessage("assistant", response.calls, "[TOOL CALL]")
+    message.provider_data = response.provider_data
+    return message
 
 def llmRequest(prompt, episodes, max_tokens, reasoning_mode, tools):
     return (LLMRequest().with_messages([prompt] + episodes)
