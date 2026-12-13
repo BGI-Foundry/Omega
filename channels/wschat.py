@@ -77,6 +77,8 @@ except ModuleNotFoundError:
 
 logger = get_logger(__name__)
 
+_DEFAULT_WS_MAX_INBOUND_BYTES = 524288
+
 _running = False
 _thread = None
 _ws = None
@@ -97,6 +99,20 @@ def _ensure_websockets_available():
     from websockets.sync.client import connect  # noqa: F401
 
 
+def _max_inbound_bytes():
+    try:
+        value = config_get_by_key("ws_max_inbound_bytes", _DEFAULT_WS_MAX_INBOUND_BYTES)
+        if isinstance(value, str):  # Environment overrides are strings.
+            value = int(value)
+        if type(value) is int and value > 0:
+            return value
+    except ValueError:
+        pass
+
+    logger.warning("Invalid ws_max_inbound_bytes, using %d bytes", _DEFAULT_WS_MAX_INBOUND_BYTES)
+    return _DEFAULT_WS_MAX_INBOUND_BYTES
+
+
 def _connect_client(ws_url, ws_token):
     from websockets.sync.client import connect
 
@@ -108,7 +124,7 @@ def _connect_client(ws_url, ws_token):
         "close_timeout": 5,
         "ping_interval": 20,
         "ping_timeout": 20,
-        "max_size": 64 * 1024,
+        "max_size": _max_inbound_bytes(),
     }
 
     try:
