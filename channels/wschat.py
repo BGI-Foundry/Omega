@@ -100,17 +100,23 @@ def _ensure_websockets_available():
 
 
 def _max_inbound_bytes():
+    default = _DEFAULT_WS_MAX_INBOUND_BYTES
     try:
-        value = config_get_by_key("ws_max_inbound_bytes", _DEFAULT_WS_MAX_INBOUND_BYTES)
-        if isinstance(value, str):  # Environment overrides are strings.
-            value = int(value)
-        if type(value) is int and value > 0:
-            return value
-    except ValueError:
-        pass
+        value = config_get_by_key("ws_max_inbound_bytes", default)
+    except ValueError as exc:
+        logger.warning("Invalid ws_max_inbound_bytes (%s), using %d bytes", exc, default)
+        return default
 
-    logger.warning("Invalid ws_max_inbound_bytes, using %d bytes", _DEFAULT_WS_MAX_INBOUND_BYTES)
-    return _DEFAULT_WS_MAX_INBOUND_BYTES
+    try:
+        # Keep the original value for diagnostics when parsing environment overrides.
+        limit = int(value) if isinstance(value, str) else value
+    except ValueError:
+        limit = None
+    if type(limit) is int and limit > 0:
+        return limit
+
+    logger.warning("Invalid ws_max_inbound_bytes=%r, using %d bytes", value, default)
+    return default
 
 
 def _connect_client(ws_url, ws_token):
