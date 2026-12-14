@@ -102,11 +102,13 @@ starting. The default `profile/policy.yaml` contains Docker paths such as
 The recommended setup keeps filesystem restrictions enabled: copy
 `repos/Omega/profile/policy.yaml` to a separate file and adapt its `read_only`
 and `read_write` paths to your host.
-Allow reads of the PeTTa checkout, Python environment and model cache, and writes
-to the configured memory directory, ChromaDB directory and any required cache
-or temporary directories. Replace or remove the Docker-specific paths and make
-sure all required paths exist. Set `securityPolicyPath` to the absolute path of
-your adapted file. See the [filesystem policy reference](./docs/reference-tools-io.md#get-io-policy).
+Allow reads of the PeTTa checkout (including `<repo_root>/prompts`, which must
+be listed strictly under `read_only` and never under `read_write`), Python
+environment and model cache, and writes to the configured memory directory,
+ChromaDB directory and any required cache or temporary directories. Replace or
+remove the Docker-specific paths and make sure all required paths exist. Set
+`securityPolicyPath` to the absolute path of your adapted file. See the
+[filesystem policy reference](./docs/reference-tools-io.md#get-io-policy).
 
 As an alternative, only in an isolated development or test environment with no
 sensitive host files or credentials exposed, set:

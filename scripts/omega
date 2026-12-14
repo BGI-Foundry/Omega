@@ -1000,7 +1000,7 @@ migrate_omegaclaw_memory() {
             -c "date -u > /from/${started_marker}" \
         && docker volume create "${new_volume}" >/dev/null \
         && docker run --rm --label "${migration_label}" --entrypoint sh --volume "${new_volume}:${memory_path}" "${image}" \
-            -c "test -f ${memory_path}/prompt.txt" \
+            -c "test -f ${memory_path}/history.metta" \
         && docker run --rm --label "${migration_label}" --entrypoint sh \
             --volume "${old_volume}:/from:ro" --volume "${new_volume}:/to" "${image}" \
             -c 'list=$(mktemp) && cd /from && find . -mindepth 1 -maxdepth 1 ! -name "prompt*.txt" ! -name tg_prompt.txt ! -name .migration-started > "$list" && while IFS= read -r entry; do rm -rf "/to/$entry" && cp -a "$entry" /to/ || exit 1; done < "$list"' \
@@ -1167,12 +1167,27 @@ sync_omega_prompts() {
     docker run --rm --user 65534:65534 --network none --entrypoint sh \
         --volume omega-memory:/target "${image}" -c '
         set -e
-        cd /PeTTa/repos/Omega/memory
-        for prompt in prompt.txt prompt_*.txt tg_prompt.txt; do
-            if [ -f "$prompt" ] && [ -f "/target/$prompt" ]; then
-                cp --remove-destination "$prompt" "/target/$prompt"
+        memory_dir="/PeTTa/repos/Omega/memory"
+        prompts_dir="/PeTTa/repos/Omega/prompts"
+        if [ -d "$prompts_dir" ]; then
+            for prompt in "$prompts_dir"/prompt.txt "$prompts_dir"/prompt_*.txt; do
+                [ -f "$prompt" ] || continue
+                name=$(basename "$prompt")
+                if [ ! -f "$memory_dir/$name" ] && [ -f "/target/$name" ]; then
+                    rm -f "/target/$name"
+                fi
+            done
+            if [ ! -f "$memory_dir/tg_prompt.txt" ] && [ -f "/target/tg_prompt.txt" ]; then
+                rm -f "/target/tg_prompt.txt"
             fi
-        done'
+        else
+            cd "$memory_dir"
+            for prompt in prompt.txt prompt_*.txt tg_prompt.txt; do
+                if [ -f "$prompt" ] && [ -f "/target/$prompt" ]; then
+                    cp --remove-destination "$prompt" "/target/$prompt"
+                fi
+            done
+        fi'
 }
 
 ltm_precheck() {
