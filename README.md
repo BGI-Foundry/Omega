@@ -35,7 +35,7 @@ Install Omega using PeTTa `v1.0.4`, matching the version pinned in the Dockerfil
 git clone --depth 1 --branch v1.0.4 https://github.com/trueagi-io/PeTTa
 cd PeTTa
 mkdir -p repos
-git clone https://github.com/singnet/Omega.git repos/Omega
+git clone https://github.com/BGI-Foundry/Omega.git repos/Omega
 git clone https://github.com/patham9/petta_lib_chromadb.git repos/petta_lib_chromadb
 cp repos/Omega/run.metta ./
 ```
@@ -119,20 +119,20 @@ embedding provider independently of the LLM provider. Switching can break
 memory writes and searches; equal vector dimensions do not guarantee
 that different models are compatible.
 
-Run Omega using the interactive launcher for release `v0.1.23`:
+Run Omega using the interactive launcher for release `v0.2.1`:
 ```bash
-curl -fsSL https://github.com/singnet/Omega/raw/refs/tags/v0.1.23/scripts/omega | bash -s -- singularitynet/omega:v0.1.23
+curl -fsSL https://github.com/BGI-Foundry/Omega/raw/refs/tags/v0.2.1/scripts/omega | bash -s -- singularitynet/omega:v0.2.1
 ```
 
-To run a specific release, set `TAG` to the desired [release tag](https://github.com/singnet/Omega/releases). Use the same tag for the launcher and Docker image:
+To run a specific release, set `TAG` to the desired [release tag](https://github.com/BGI-Foundry/Omega/releases). Use the same tag for the launcher and Docker image:
 ```bash
-export TAG=v0.1.23
-curl -fsSL "https://github.com/singnet/Omega/raw/refs/tags/$TAG/scripts/omega" | bash -s -- "singularitynet/omega:$TAG"
+export TAG=v0.2.1
+curl -fsSL "https://github.com/BGI-Foundry/Omega/raw/refs/tags/$TAG/scripts/omega" | bash -s -- "singularitynet/omega:$TAG"
 ```
 
 To stop Omega using the launcher (with `TAG` set as above):
 ```bash
-curl -fsSL "https://github.com/singnet/Omega/raw/refs/tags/$TAG/scripts/omega" | bash -s -- stop
+curl -fsSL "https://github.com/BGI-Foundry/Omega/raw/refs/tags/$TAG/scripts/omega" | bash -s -- stop
 ```
 
 To start Omega again after a stop, start the same container. It keeps the settings you entered:
@@ -142,7 +142,7 @@ docker start omega
 
 To change the settings, rerun the interactive launcher:
 ```bash
-curl -fsSL "https://github.com/singnet/Omega/raw/refs/tags/$TAG/scripts/omega" | bash -s -- "singularitynet/omega:$TAG"
+curl -fsSL "https://github.com/BGI-Foundry/Omega/raw/refs/tags/$TAG/scripts/omega" | bash -s -- "singularitynet/omega:$TAG"
 ```
 
 The launcher replaces the container and asks for all settings again. It keeps
@@ -156,8 +156,8 @@ In `main`, `scripts/omega start` (and the interactive bootstrap) compare the hos
 script version with the version baked into the image and abort when both are
 known and differ. A `curl | bash` install has no checkout, so that path warns and
 continues. This check is not present in every older release; always use the same
-release tag for the checkout and the image, for example `git checkout v0.1.23`
-with `singularitynet/omega:v0.1.23`.
+release tag for the checkout and the image, for example `git checkout v0.2.1`
+with `singularitynet/omega:v0.2.1`.
 
 ### Memory portability
 

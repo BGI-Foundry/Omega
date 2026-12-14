@@ -629,7 +629,7 @@ The launcher script and Docker image versions do not match.
   Image (${image}): Omega version=${image_version}
 
 Update the script or the image so both are the same tag/commit. For example:
-  curl -fsSL https://github.com/singnet/Omega/raw/refs/tags/<tag>/scripts/omega | bash -s -- singularitynet/omega:<tag>
+  curl -fsSL https://github.com/BGI-Foundry/Omega/raw/refs/tags/<tag>/scripts/omega | bash -s -- singularitynet/omega:<tag>
 EOF
         return 1
     fi
@@ -640,6 +640,9 @@ help() {
     echo
     echo -e "If used with <image tag> instead of command then boostrap Docker container"
     echo -e "in interactive mode."
+    echo
+    echo "To start a release, set TAG to its release tag and run:"
+    echo '  curl -fsSL "https://github.com/BGI-Foundry/Omega/raw/refs/tags/$TAG/scripts/omega" | bash -s -- "singularitynet/omega:$TAG"'
     echo
     echo -e "Commands:"
     echo -e "\tstart start new docker container"
@@ -959,7 +962,7 @@ migrate_omegaclaw_memory() {
             ;;
         interrupted)
             echo "WARNING: Retrying the migration can replace omega-memory. If you imported memory or used the agent after the interruption, preserve it before retrying." >&2
-            echo "Recovery instructions: https://github.com/singnet/Omega/blob/v0.1.22/docs/reference-memory-migration.md#recovering-an-interrupted-memory-migration" >&2
+            echo "Recovery instructions: https://github.com/BGI-Foundry/Omega/blob/v0.1.22/docs/reference-memory-migration.md#recovering-an-interrupted-memory-migration" >&2
             if docker volume inspect "${new_volume}" >/dev/null 2>&1; then
                 if ! new_state=$(docker run --rm --label "${migration_label}" --entrypoint sh \
                     --volume "${old_volume}:/from:ro" --volume "${new_volume}:/to:ro" "${image}" \
@@ -986,7 +989,7 @@ migrate_omegaclaw_memory() {
 
     echo "Copying memory from volume ${old_volume} to ${new_volume}"
     echo "WARNING: Keep this terminal open and do not interrupt the launcher or Docker until 'Memory copied' appears. Keep ${old_volume} until you have checked the migrated memory." >&2
-    echo "Recovery instructions: https://github.com/singnet/Omega/blob/v0.1.22/docs/reference-memory-migration.md#recovering-an-interrupted-memory-migration" >&2
+    echo "Recovery instructions: https://github.com/BGI-Foundry/Omega/blob/v0.1.22/docs/reference-memory-migration.md#recovering-an-interrupted-memory-migration" >&2
     if [ "$(docker inspect -f '{{.State.Running}}' "${old_container}" 2>/dev/null)" = "true" ]; then
         if ! docker stop "${old_container}" >/dev/null; then
             echo "Could not stop container ${old_container}, memory was not copied" >&2
