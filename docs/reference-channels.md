@@ -76,6 +76,10 @@ Slack adapter using Slack Web API polling.
 - If `SL_CHANNEL_ID` is empty, the adapter auto-binds to the first channel where auth succeeds.
 - Adapter respects Slack `Retry-After` backoff on HTTP 429 and enforces a minimum 60s poll interval.
 - Uses the same one-time `auth <secret>` ownership gate as the other adapters.
+- Each downloaded attachment gets a unique temporary path in `[SAVED: <path>]`. On POSIX, the file has mode `0600` inside a private directory with mode `0700`.
+- Files expire one hour after delivery to the agent. The next receive or save removes expired files and retries failed deletions. Stopping the adapter cleans up files and keeps queued text and captions without stale paths.
+- The adapter limits stored attachments to 48 MiB in total and checks for at least 8 MiB of free space after each proposed write. If either limit would be exceeded, the agent receives the text and a failure notice for that file. Existing attachments remain available until expiry.
+- The first two transient failures for an attachment leave the message for the next poll. After the third failure, the agent receives a failure notice for that file along with the message text and any available attachments. Polling continues with subsequent messages without replaying earlier ones.
 
 ## `channels/wschat.py`
 
