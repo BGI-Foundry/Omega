@@ -629,7 +629,7 @@ The launcher script and Docker image versions do not match.
   Image (${image}): Omega version=${image_version}
 
 Update the script or the image so both are the same tag/commit. For example:
-  curl -fsSL https://github.com/singnet/Omega/raw/refs/tags/<tag>/scripts/omega | bash -s -- singularitynet/omega:<tag>
+  curl -fsSL https://github.com/BGI-Foundry/Omega/raw/refs/tags/<tag>/scripts/omega | bash -s -- singularitynet/omega:<tag>
 EOF
         return 1
     fi
@@ -640,6 +640,9 @@ help() {
     echo
     echo -e "If used with <image tag> instead of command then boostrap Docker container"
     echo -e "in interactive mode."
+    echo
+    echo "To start a release, set TAG to its release tag and run:"
+    echo '  curl -fsSL "https://github.com/BGI-Foundry/Omega/raw/refs/tags/$TAG/scripts/omega" | bash -s -- "singularitynet/omega:$TAG"'
     echo
     echo -e "Commands:"
     echo -e "\tstart start new docker container"
@@ -661,7 +664,7 @@ help() {
     echo -e "\t-g <OpenClaw Gateway url> enable the openclaw plugin against this Gateway"
     echo -e "\t              Pass the Gateway token via OMEGA_OPENCLAW_TOKEN"
     echo -e "\t-c <IRC channel> set IRC channel"
-    echo -e "\t-t <channel type> set communication channel type: irc|telegram|slack|websocket|mattermost|test"
+    echo -e "\t-t <channel type> set communication channel type: irc|telegram|slack|websocket|test"
     echo -e "\t-d <Docker image> set Docker image name (default omega:latest)"
     echo -e "\t-l <logging config> set Python logging config file"
     echo -e "\t--version, -v show the Omega version"
@@ -959,7 +962,7 @@ migrate_omegaclaw_memory() {
             ;;
         interrupted)
             echo "WARNING: Retrying the migration can replace omega-memory. If you imported memory or used the agent after the interruption, preserve it before retrying." >&2
-            echo "Recovery instructions: https://github.com/singnet/Omega/blob/v0.1.22/docs/reference-memory-migration.md#recovering-an-interrupted-memory-migration" >&2
+            echo "Recovery instructions: https://github.com/BGI-Foundry/Omega/blob/v0.1.22/docs/reference-memory-migration.md#recovering-an-interrupted-memory-migration" >&2
             if docker volume inspect "${new_volume}" >/dev/null 2>&1; then
                 if ! new_state=$(docker run --rm --label "${migration_label}" --entrypoint sh \
                     --volume "${old_volume}:/from:ro" --volume "${new_volume}:/to:ro" "${image}" \
@@ -986,7 +989,7 @@ migrate_omegaclaw_memory() {
 
     echo "Copying memory from volume ${old_volume} to ${new_volume}"
     echo "WARNING: Keep this terminal open and do not interrupt the launcher or Docker until 'Memory copied' appears. Keep ${old_volume} until you have checked the migrated memory." >&2
-    echo "Recovery instructions: https://github.com/singnet/Omega/blob/v0.1.22/docs/reference-memory-migration.md#recovering-an-interrupted-memory-migration" >&2
+    echo "Recovery instructions: https://github.com/BGI-Foundry/Omega/blob/v0.1.22/docs/reference-memory-migration.md#recovering-an-interrupted-memory-migration" >&2
     if [ "$(docker inspect -f '{{.State.Running}}' "${old_container}" 2>/dev/null)" = "true" ]; then
         if ! docker stop "${old_container}" >/dev/null; then
             echo "Could not stop container ${old_container}, memory was not copied" >&2
@@ -1162,6 +1165,19 @@ path.unlink()
     echo "Deleted ${filename} from ${memory_transfer_volume_name}"
 }
 
+sync_omega_prompts() {
+    docker volume inspect omega-memory >/dev/null 2>&1 || return 0
+    docker run --rm --user 65534:65534 --network none --entrypoint sh \
+        --volume omega-memory:/target "${image}" -c '
+        set -e
+        cd /PeTTa/repos/Omega/memory
+        for prompt in prompt.txt prompt_*.txt tg_prompt.txt; do
+            if [ -f "$prompt" ] && [ -f "/target/$prompt" ]; then
+                cp --remove-destination "$prompt" "/target/$prompt"
+            fi
+        done'
+}
+
 ltm_precheck() {
     docker run --rm \
         --user 65534:65534 \
@@ -1181,7 +1197,7 @@ rag.check_embedding_profile()
 
 ensure_channel_secret() {
     if [[ -z "${OMEGA_AUTH_SECRET}" ]]; then
-        OMEGA_AUTH_SECRET=$(python3 -c 'import secrets; print(secrets.token_hex(16))') || return 1
+        OMEGA_AUTH_SECRET=$(python3 -c 'import secrets; print(f"{secrets.randbelow(1_000_000):06d}")') || return 1
     fi
 }
 
@@ -1201,6 +1217,14 @@ start() {
         Local|OpenAI|ASICloud) ;;
         *)
             echo "Unsupported embedding provider: ${embeddingprovider}, use Local, OpenAI or ASICloud" >&2
+            return 1
+            ;;
+    esac
+
+    case "${commchannel}" in
+        irc|telegram|slack|websocket|test) ;;
+        *)
+            echo "Unsupported commchannel: ${commchannel}" >&2
             return 1
             ;;
     esac
@@ -1283,6 +1307,8 @@ if sys.argv[1]:
     migrate_omegaclaw_memory || return 1
 
     docker rm -f omega 2>/dev/null || true
+
+    sync_omega_prompts || return 1
 
     ltm_precheck || echo "WARNING: Memory profile check could not be completed." >&2
 
