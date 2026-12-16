@@ -3,10 +3,10 @@
 !(import! &self ./src/utils)
 !(import! &self ./src/skills)
 
-; Define the selected channel and memory path used by the Telegram prompt
-; registration test.
+; Define the selected channel and a non-default memory path to verify that
+; Telegram prompt registration resolves from prompts/ rather than memoryDirectory.
 (= (commchannel) telegram)
-(= (memoryDirectory) (joinPath ((projectRootDirectory) "memory")))
+(= (memoryDirectory) (joinPath ((projectRootDirectory) "custom-memory")))
 
 ; used by prompt-extension
 !(import! &self ./src/loop)

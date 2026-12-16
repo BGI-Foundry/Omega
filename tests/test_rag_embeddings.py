@@ -2,7 +2,7 @@ import importlib.util
 import sys
 import types
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import pytest
 
@@ -10,7 +10,9 @@ import pytest
 @pytest.fixture
 def cloud_embeddings(monkeypatch):
     openai = types.ModuleType("openai")
-    openai.OpenAI = Mock()
+    openai.OpenAI = MagicMock()
+    client_instance = openai.OpenAI.return_value
+    client_instance.__enter__.return_value = client_instance
     local = types.ModuleType("lib_llm_ext")
     local.initLocalEmbedding = Mock()
     local.useLocalEmbedding = Mock()
@@ -54,6 +56,7 @@ def test_cloud_embeddings_batch_large_files_and_keep_input_order(cloud_embedding
     client.assert_called_once_with(
         base_url="http://gateway:8080/openai/", api_key="unused"
     )
+    client.return_value.__exit__.assert_called_once()
 
 
 @pytest.mark.parametrize("size", [2, "2"])
@@ -111,3 +114,4 @@ def test_later_batch_failure_does_not_return_partial_embeddings(cloud_embeddings
     assert exc.value.__cause__ is error
     assert create.call_count == 2
     assert create.call_args.kwargs["input"] == ["2", "3"]
+    client.return_value.__exit__.assert_called_once()
