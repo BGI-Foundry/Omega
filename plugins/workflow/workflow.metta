@@ -101,7 +101,7 @@
 ; to load skills descriptions
 (= (unload-workflow-skills)
    (progn
-     (match &workflow_skills (skill $func $desc $args) (remove-skill $func))
+     (collapse (match &workflow_skills (skill $func $desc $args) (remove-skill $func)))
      (remove-all-atoms &workflow_skills)))
 
 (= (workflow-change-active-instructions $content)

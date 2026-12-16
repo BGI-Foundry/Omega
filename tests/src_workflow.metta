@@ -9,8 +9,14 @@
 
 (= (pluginWorkflowInstructionsDir) (get-state &test-instructions-dir))
 
+!(change-state! &test-workflow-send-count 0)
+!(change-state! &test-workflow-messages ())
 (= (send $msg)
-   (progn (change-state! &test-workflow-message $msg) ()))
+   (progn
+     (change-state! &test-workflow-message $msg)
+     (change-state! &test-workflow-send-count (+ (get-state &test-workflow-send-count) 1))
+     (change-state! &test-workflow-messages (cons-atom $msg (get-state &test-workflow-messages)))
+     ()))
 
 !(change-state! &workflow_active_name "")
 
@@ -221,6 +227,10 @@
 
 !(py-call (.cleanup (get-state &test-workspace)))
 !(test (collapse (let $d (researchDir) (strings-concat ($d "/study/00_problem.md")))) ())
-!(collapse (research-complete "study.v0.2"))
+!(change-state! &test-workflow-send-count 0)
+!(change-state! &test-workflow-messages ())
+!(test (collapse (research-complete "study.v0.2")) ("Research complete, workflow unloaded"))
+!(test (get-state &test-workflow-send-count) 2)
+!(test (expression-count-item (get-state &test-workflow-messages) "Unloaded workflow: research-workflow") 1)
 !(test (contains-text (get-state &test-workflow-message) "Research directory is unavailable.") True)
 !(test (get-state &workflow_active_name) "")
