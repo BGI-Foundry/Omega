@@ -28,6 +28,7 @@ Numbered in suggested reading order. Each tutorial is self-contained.
 - [tutorial-03-writing-a-custom-tool.md](./tutorial-03-writing-a-custom-tool.md) — Add a new MeTTa tool end-to-end
 - [tutorial-04-adding-a-channel.md](./tutorial-04-adding-a-channel.md) — Build a new communication channel adapter
 - [tutorial-05-reasoning-with-nal-pln.md](./tutorial-05-reasoning-with-nal-pln.md) — Invoke NAL and PLN through `(metta ...)` with worked examples
+- [tutorial-06-writing-a-custom-skill.md](./tutorial-06-writing-a-custom-skill.md) — Add a skill package (`SKILL.md`, optional `skill.metta`) end-to-end
 - [tutorial-07-grounded-reasoning.md](./tutorial-07-grounded-reasoning.md) — External grounding — the primary reliability mitigation
 - [tutorial-08-reliable-reasoning.md](./tutorial-08-reliable-reasoning.md) — Strategy playbook — chain depth, revision, thresholds, anti-patterns
 
