@@ -1,16 +1,12 @@
-import http.client
 import json
 import os
 import re
-import shutil
 import tempfile
 import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass
-
 import auth
 from src.logger import get_logger
 from delivery_queue import PendingMessages
@@ -20,14 +16,11 @@ from config import config_get_by_key
 logger = get_logger(__name__)
 
 _running = False
-_inbox = []
+_last_message = ""
 _msg_lock = threading.Lock()
 _state_lock = threading.Lock()
-_attachments = set()
-_ATTACHMENT_TTL_SECONDS = 3600
-# Leave room for other users of the launcher's 64 MiB temporary filesystem.
-_ATTACHMENT_BUDGET_BYTES = 48 * 1024 * 1024
-_MIN_TEMP_FREE_BYTES = 8 * 1024 * 1024
+_attachment_lock = threading.Lock()
+_attachment_dir = None
 
 _bot_token = ""
 _channel_id = ""
@@ -36,9 +29,6 @@ _bot_user_id = ""
 _connected = False
 _user_cache = {}
 _channel_offsets = {}
-# Only the message currently blocking a channel needs retry state.
-_download_failures = {}
-_MAX_DOWNLOAD_FAILURES = 3
 _channel_name_cache = {}
 _auto_bind_channels = []
 _auto_bind_index = 0
@@ -104,88 +94,51 @@ def _download_file(url, timeout=30):
         if "text/html" in content_type:
             logger.warning(f"Slack file download returned HTML instead of file data: {url}")
             return None
-        data = response.read(SL_MAX_FILE_SIZE_BYTES + 1)
-        length = response.headers.get("Content-Length", "")
-        if len(data) <= SL_MAX_FILE_SIZE_BYTES and length.isdecimal() and len(data) < int(length):
-            raise OSError("Incomplete Slack attachment download")
-        return data
-
-
-@dataclass(eq=False)
-class _Attachment:
-    directory: tempfile.TemporaryDirectory
-    size: int
-    expires_at: float | None = None  # Set when the agent receives the message.
-
-
-def _cleanup_attachment(attachment):
-    # Called under _msg_lock. Failed removals still consume the storage budget.
-    try:
-        attachment.directory.cleanup()
-    except OSError:
-        attachment.expires_at = 0
-        logger.exception("Failed to clean up Slack attachment")
-    else:
-        _attachments.discard(attachment)
-
-
-def _cleanup_expired(now):
-    for attachment in list(_attachments):
-        if attachment.expires_at is not None and attachment.expires_at <= now:
-            _cleanup_attachment(attachment)
+        try:
+            attach = response.read()
+        except:
+            logger.exception(f"Slack file download failed: {url}")
+            attach = None
+        return attach
 
 
 def _save_attachment(name, data):
-    # Keep only a simple extension for tools that infer the file type from it.
+    global _attachment_dir
     suffix = os.path.splitext(name)[1]
     if not re.fullmatch(r"\.[a-zA-Z0-9]{1,16}", suffix):
         suffix = ""
-    with _msg_lock:
+
+    # Serialize saves with shutdown without blocking the agent's message lock.
+    with _attachment_lock:
         if not _running:
-            raise OSError("Slack adapter stopped during download")
-        _cleanup_expired(time.monotonic())
-        used = sum(item.size for item in _attachments)
-        if used + len(data) > _ATTACHMENT_BUDGET_BYTES:
-            raise OSError("Slack attachment storage limit reached")
-        if shutil.disk_usage(tempfile.gettempdir()).free < len(data) + _MIN_TEMP_FREE_BYTES:
-            raise OSError("Insufficient temporary storage")
-        directory = tempfile.TemporaryDirectory(prefix="omega-slack-")
-        attachment = _Attachment(directory, len(data))
-        _attachments.add(attachment)
+            raise OSError("Slack stopped during attachment download")
+        if _attachment_dir is None:
+            _attachment_dir = tempfile.TemporaryDirectory(prefix="omega-slack-")
+        fh = tempfile.NamedTemporaryFile(dir=_attachment_dir.name, suffix=suffix, delete=False)
         try:
-            with tempfile.NamedTemporaryFile(dir=directory.name, suffix=suffix, delete=False) as fh:
+            with fh:
                 fh.write(data)
-            return attachment, fh.name
-        except Exception:
-            _cleanup_attachment(attachment)
+        except OSError:
+            os.unlink(fh.name)
             raise
+        return fh.name
 
 
-def _set_last(msg, attachments=(), text_only=None):
+def _set_last(msg):
+    global _last_message
     with _msg_lock:
-        if text_only is None:
-            text_only = msg
-        if not _running:
-            # A download may have finished after stop_slack().
-            for attachment in attachments:
-                _cleanup_attachment(attachment)
-            msg, attachments = text_only, ()
-        if msg:
-            _inbox.append((msg, text_only, attachments))
+        if _last_message == "":
+            _last_message = msg
+        else:
+            _last_message = _last_message + " | " + msg
 
 
 def getLastMessage():
+    global _last_message
     with _msg_lock:
-        # The agent may use a file over several iterations, including empty polls.
-        now = time.monotonic()
-        _cleanup_expired(now)
-        messages = []
-        for msg, _, attachments in _inbox:
-            messages.append(msg)
-            for attachment in attachments:
-                attachment.expires_at = now + _ATTACHMENT_TTL_SECONDS
-        _inbox.clear()
-        return " | ".join(messages)
+        tmp = _last_message
+        _last_message = ""
+        return tmp
 
 
 def _parse_auth_candidate(msg):
@@ -450,109 +403,74 @@ def _poll_channel(channel_id):
     if not messages:
         return
 
-    for message in sorted(messages, key=lambda m: float(m.get("ts", 0.0))):
-        if not _running:
-            break
-        # Commit each completed message so a network retry won't replay earlier ones.
-        _process_message(channel_id, message)
+    ordered = sorted(messages, key=lambda m: float(m.get("ts", 0.0)))
+    max_ts = oldest
+
+    # Process each received message including attachments while minding user authentication rules
+    for message in ordered:
         ts = str(message.get("ts", "")).strip()
         if ts:
-            with _state_lock:
-                _channel_offsets[channel_id] = ts
+            max_ts = ts
 
+        # Ignore bot/system messages and process regular user text.
+        if message.get("subtype") and message.get("subtype") != "file_share":
+            continue
+        # retrieve text for this message
+        text = _slack_unwrap(str(message.get("text", "")).strip())
+        # retrieve attachment information for this message (just the info, not the attachment data!)
+        files = message.get("files") or []
 
-def _process_message(channel_id, message):
-    if message.get("subtype") and message.get("subtype") != "file_share":
-        return
-    text = _slack_unwrap(str(message.get("text", "")).strip())
-    files = message.get("files") or []
-    user_id = str(message.get("user", "")).strip()
-    if not user_id or (not text.strip() and not files):
-        return
-    with _state_lock:
-        if _bot_user_id and user_id == _bot_user_id:
-            return
+        user_id = str(message.get("user", "")).strip()
+        if not user_id:
+            continue
+        if (not text or not text.strip()) and not files:
+            continue
 
-    state = _is_allowed_message(channel_id, user_id, text)
-    display_name = _get_display_name(user_id)
-    if state == "auth_bound":
-        send_message(f"Authentication successful for {display_name}.")
-    if state != "allow":
-        return
+        with _state_lock:
+            bot_user_id = _bot_user_id
+        if bot_user_id and user_id == bot_user_id:
+            continue
 
-    prefix = f"<@{user_id}> ({display_name}): "
-    attachments = []
-    ts = message.get("ts")
-    with _state_lock:
-        failed_ts, failures = _download_failures.pop(channel_id, (None, {}))
-    if ts != failed_ts:
-        failures = {}
-    try:
-        lines = [text] if text else []
-        for index, file in enumerate(files):
-            if not _running:
-                break
-            file_key = file.get("id") or index
-            lines.extend(_attachment_info(file, attachments, failures, file_key))
-        _set_last(prefix + "\n".join(lines), attachments, prefix + text if text else "")
-    except Exception:
-        # A later download failed. Discard this message's partial work before retry.
-        if failures:
-            with _state_lock:
-                _download_failures[channel_id] = (ts, failures)
-        with _msg_lock:
-            for attachment in attachments:
-                _cleanup_attachment(attachment)
-        raise
+        state = _is_allowed_message(channel_id, user_id, text)
+        display_name = _get_display_name(user_id)
+        if state == "allow":
+            # after user validated, read attachments
+            if files:
+                file_info = []
+                for f in files:
+                    name = f.get("name", "unknown")
+                    url = f.get("url_private_download") or f.get("url_private", "")
+                    mime = f.get("mimetype", "")
+                    size = f.get("size", 0)
+                    file_info.append(f"[ATTACHMENT: {name} | {mime} | {size} bytes | {url}]")
+                    if url:
+                        if size <= SL_MAX_FILE_SIZE_BYTES:
+                            file_data = _download_file(url, timeout=30)
+                            if file_data:
+                                try:
+                                    tmp_path = _save_attachment(name, file_data)
+                                    file_info.append(f"[SAVED: {tmp_path}]")
+                                except Exception as exc:
+                                    logger.exception(f"Failed to save Slack attachment: {exc}")
+                                    file_info.append(f"[ATTACHMENT DOWNLOAD FAILED: {name} {exc}]")
+                            else:
+                                file_info.append(f"[ATTACHMENT DOWNLOAD FAILED, NO DATA: {name}]")
+                        else:
+                            file_info.append(f"[ATTACHMENT DOWNLOAD SIZE TOO LARGE, FAILED: {name} Size: {size}]")
+                    else:
+                        file_info.append(f"[ATTACHMENT DOWNLOAD BAD URL, FAILED: {name} url: {url}]")
+                if text:
+                    text = text + "\n" + "\n".join(file_info)
+                else:
+                    text = "\n".join(file_info)
 
+            _set_last(f"<@{user_id}> ({display_name}): {text}")
+        elif state == "auth_bound":
+            send_message(f"Authentication successful for {display_name}.")
 
-def _attachment_info(file, attachments, failures, file_key):
-    name = file.get("name") or "unknown"
-    url = file.get("url_private_download") or file.get("url_private", "")
-    mime = file.get("mimetype", "")
-    size = file.get("size") or 0
-    yield f"[ATTACHMENT: {name} | {mime} | {size} bytes | {url}]"
-    if not url:
-        yield f"[ATTACHMENT DOWNLOAD BAD URL, FAILED: {name} url: {url}]"
-        return
-    if size > SL_MAX_FILE_SIZE_BYTES:
-        yield f"[ATTACHMENT DOWNLOAD SIZE TOO LARGE, FAILED: {name} Size: {size}]"
-        return
-
-    # A retry for another attachment must not restart an exhausted download.
-    count = failures.get(file_key, 0)
-    exhausted = f"[ATTACHMENT DOWNLOAD FAILED: {name} after {_MAX_DOWNLOAD_FAILURES} failures]"
-    if count >= _MAX_DOWNLOAD_FAILURES:
-        yield exhausted
-        return
-    try:
-        data = _download_file(url, timeout=30)
-    except (OSError, http.client.HTTPException) as exc:
-        if isinstance(exc, urllib.error.HTTPError):
-            exc.close()
-            if 400 <= exc.code < 500 and exc.code not in (408, 429):
-                yield f"[ATTACHMENT DOWNLOAD FAILED: {name} HTTP {exc.code}]"
-                return
-        failures[file_key] = count + 1
-        if failures[file_key] < _MAX_DOWNLOAD_FAILURES:
-            raise
-        logger.warning("Slack attachment download retry limit reached: %s", exc)
-        yield exhausted
-        return
-    if not data:
-        yield f"[ATTACHMENT DOWNLOAD FAILED, NO DATA: {name}]"
-        return
-    if len(data) > SL_MAX_FILE_SIZE_BYTES:
-        yield f"[ATTACHMENT DOWNLOAD SIZE TOO LARGE, FAILED: {name}]"
-        return
-    try:
-        attachment, tmp_path = _save_attachment(name, data)
-    except OSError as exc:
-        logger.warning("Failed to save Slack attachment: %s", exc)
-        yield f"[ATTACHMENT DOWNLOAD FAILED: {name} {exc}]"
-        return
-    attachments.append(attachment)
-    yield f"[SAVED: {tmp_path}]"
+    if max_ts != oldest:
+        with _state_lock:
+            _channel_offsets[channel_id] = max_ts
 
 
 def _ready_to_send():
@@ -650,7 +568,6 @@ def start_slack(channel_id, poll_interval=60):
     with _state_lock:
         _user_cache.clear()
         _channel_offsets.clear()
-        _download_failures.clear()
         _channel_name_cache.clear()
     _auto_bind_channels = []
     _auto_bind_index = 0
@@ -673,14 +590,12 @@ def start_slack(channel_id, poll_interval=60):
 
 
 def stop_slack():
-    global _running
-    with _msg_lock:
-        _running = False
-        _inbox[:] = [(text, text, ()) for _, text, _ in _inbox if text]
-        for attachment in list(_attachments):
-            _cleanup_attachment(attachment)
-        # There may be no further polls after shutdown. Retry any failed removals once.
-        _cleanup_expired(time.monotonic())
+    global _running, _attachment_dir
+    _running = False
+    with _attachment_lock:
+        if _attachment_dir is not None:
+            _attachment_dir.cleanup()
+            _attachment_dir = None
 
 
 def send_message(text):
