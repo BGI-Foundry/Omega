@@ -56,7 +56,9 @@ def _resolve_knowledge_dir():
 
 
 def _file_hash(filepath):
-    return hashlib.md5(open(filepath, "rb").read()).hexdigest()
+    # Keep the existing change-detection hashes so unchanged files skip re-indexing.
+    with open(filepath, "rb") as source:
+        return hashlib.md5(source.read(), usedforsecurity=False).hexdigest()
 
 
 def _decode_metta(s):
@@ -412,7 +414,8 @@ def _index_knowledge(embedding_selection):
                 logger.warning(f"{filename}: could not delete old chunks, stale chunks may remain: {e}")
 
             # Chunk and embed
-            text = open(filepath, "r", encoding="utf-8").read()
+            with open(filepath, "r", encoding="utf-8") as source:
+                text = source.read()
             chunks = _chunk_markdown(text, filename)
             if not chunks:
                 continue
