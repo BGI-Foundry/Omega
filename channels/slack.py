@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import stat
 import tempfile
 import threading
 import time
@@ -21,6 +22,7 @@ _msg_lock = threading.Lock()
 _state_lock = threading.Lock()
 _attachment_lock = threading.Lock()
 _attachment_dir = None
+_ATTACHMENT_TTL_SECONDS = 3600
 
 _bot_token = ""
 _channel_id = ""
@@ -102,6 +104,21 @@ def _download_file(url, timeout=30):
         return attach
 
 
+def _cleanup_expired_attachments(directory):
+    cutoff = time.time() - _ATTACHMENT_TTL_SECONDS
+    try:
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                    if stat.S_ISREG(info.st_mode) and info.st_mtime <= cutoff:
+                        os.unlink(entry.path)
+                except OSError as exc:
+                    logger.warning("Failed to clean up Slack attachment: %s", exc)
+    except OSError as exc:
+        logger.warning("Failed to scan Slack attachment directory: %s", exc)
+
+
 def _save_attachment(name, data):
     global _attachment_dir
     suffix = os.path.splitext(name)[1]
@@ -114,6 +131,8 @@ def _save_attachment(name, data):
             raise OSError("Slack stopped during attachment download")
         if _attachment_dir is None:
             _attachment_dir = tempfile.TemporaryDirectory(prefix="omega-slack-")
+        else:
+            _cleanup_expired_attachments(_attachment_dir.name)
         fh = tempfile.NamedTemporaryFile(dir=_attachment_dir.name, suffix=suffix, delete=False)
         try:
             with fh:

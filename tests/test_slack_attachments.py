@@ -1,6 +1,8 @@
 import importlib.util
+import os
 import re
 import stat
+import time
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -34,7 +36,7 @@ def poll(slack, name):
     return channels.commChannelReceive()
 
 
-def test_same_name_attachments_are_private_and_readable_until_stop(slack, tmp_path):
+def test_same_name_attachments_are_private_and_readable(slack, tmp_path):
     assert not list(tmp_path.iterdir())
     slack._download_file.side_effect = [b"first", b"second"]
     paths = []
@@ -55,6 +57,30 @@ def test_same_name_attachments_are_private_and_readable_until_stop(slack, tmp_pa
     assert [first.read_bytes(), second.read_bytes()] == [b"first", b"second"]
     slack.stop_slack()
     assert not first.parent.exists()
+
+
+def test_next_save_removes_only_expired_attachments(slack):
+    expired = Path(slack._save_attachment("old.txt", b"old"))
+    recent = Path(slack._save_attachment("recent.txt", b"recent"))
+    old_time = time.time() - slack._ATTACHMENT_TTL_SECONDS - 1
+    os.utime(expired, (old_time, old_time))
+
+    new = Path(slack._save_attachment("new.txt", b"new"))
+    assert not expired.exists()
+    assert recent.read_bytes() == b"recent"
+    assert new.read_bytes() == b"new"
+
+
+def test_cleanup_error_does_not_block_new_attachment(slack, monkeypatch):
+    expired = Path(slack._save_attachment("old.txt", b"old"))
+    old_time = time.time() - slack._ATTACHMENT_TTL_SECONDS - 1
+    os.utime(expired, (old_time, old_time))
+    with monkeypatch.context() as patch:
+        unlink = Mock(side_effect=PermissionError("busy"))
+        patch.setattr(slack.os, "unlink", unlink)
+        new = Path(slack._save_attachment("new.txt", b"new"))
+        unlink.assert_called_once_with(str(expired))
+    assert new.read_bytes() == b"new"
 
 
 def test_failed_write_removes_partial_file(slack, tmp_path, monkeypatch):
