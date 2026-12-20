@@ -1,7 +1,9 @@
 import importlib.util
+import io
 import json
 import sys
 import types
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -126,6 +128,67 @@ def test_failed_delivery_retains_the_original_chat(monkeypatch):
 
     telegram._flush_outbox()
     assert [params["chat_id"] for _, params in attempts] == ["101", "101"]
+
+
+def http_error(status, description):
+    body = json.dumps({"ok": False, "error_code": status, "description": description})
+    return urllib.error.HTTPError(
+        "https://api.telegram.org/bot/sendMessage",
+        status,
+        "Error",
+        {},
+        io.BytesIO(body.encode()),
+    )
+
+
+def test_undeliverable_chat_does_not_block_later_messages(monkeypatch):
+    telegram = load_telegram(monkeypatch)
+    telegram._connected = True
+    telegram._owner_id = "101"
+    telegram._default_chat_id = "101"
+    telegram._authorized_groups = {"-202"}
+    delivered = []
+    warnings = []
+    monkeypatch.setattr(telegram.logger, "warning", warnings.append)
+
+    def api(method, params, **_kwargs):
+        if params["chat_id"] == "-202":
+            raise http_error(403, "Forbidden: bot was kicked from the supergroup chat")
+        delivered.append(params["text"])
+
+    telegram._api_call = api
+    telegram.send_message("[-202] [5] group reply")
+    telegram.send_message("[101] [7] dm reply")
+    telegram.send_message("[101] [] dm follow-up")
+
+    assert delivered == ["dm reply", "dm follow-up"]
+    assert len(telegram._outbox) == 0
+    assert warnings == [
+        "Telegram cannot deliver to chat -202; dropped queued message (11 chars): "
+        "403 Forbidden: bot was kicked from the supergroup chat"
+    ]
+
+
+@pytest.mark.parametrize("status", [401, 429, 502])
+def test_retryable_http_error_retains_the_message(monkeypatch, status):
+    telegram = load_telegram(monkeypatch, auth_enabled=False)
+    telegram._connected = True
+    telegram._admin_allowed_chats = {"101"}
+    attempts = []
+
+    def flaky_api(method, params, **_kwargs):
+        attempts.append(params["text"])
+        if len(attempts) == 1:
+            raise http_error(status, "temporary")
+
+    telegram._api_call = flaky_api
+    telegram.send_message("[101] [] first")
+    assert attempts == ["first"]
+    assert len(telegram._outbox) == 1
+
+    telegram.send_message("[101] [] second")
+    assert attempts == ["first", "first", "second"]
+    assert len(telegram._outbox) == 0
 
 
 def test_proactive_message_uses_authenticated_owner_dm(monkeypatch):
