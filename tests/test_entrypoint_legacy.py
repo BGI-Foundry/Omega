@@ -39,6 +39,31 @@ def _catalog(result):
     return json.loads(result.stdout)
 
 
+@pytest.mark.parametrize("with_env_catalog", [False, True])
+def test_router_catalog_argument_is_rejected_without_leaking_tokens(with_env_catalog):
+    # Run the Bash argument parser without the container-specific startup steps.
+    source = ENTRYPOINT.read_text(encoding="utf-8")
+    parser = source.split("cd /PeTTa\n", 1)[1].split('if [[ -z "$router_catalog" ]]', 1)[0]
+    env = {"PATH": os.environ["PATH"]}
+    if with_env_catalog:
+        env["OMEGA_ROUTER_CATALOG"] = json.dumps(_catalog(_run("provider=OpenAI", OPENAI_API_KEY="fake-env-token")))
+    catalog = json.dumps(_catalog(_run("provider=OpenAI", OPENAI_API_KEY="fake-arg-token")))
+    result = subprocess.run(
+        ["bash", "-eu", "-c", parser, "entrypoint.sh", "router=default", f"router_catalog={catalog}"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 1
+    assert any(
+        "router_catalog argument" in line and "environment variable OMEGA_ROUTER_CATALOG" in line
+        for line in result.stderr.splitlines()
+    )
+    for token in ("fake-arg-token", "fake-env-token"):
+        assert token not in result.stdout
+        assert token not in result.stderr
+
+
 @pytest.mark.parametrize("provider, token_var", sorted(TOKEN_VARS.items()))
 def test_legacy_arguments_become_one_routine_record_with_the_provider_token(provider, token_var):
     result = _run(f"provider={provider}", "model=model-x", **{token_var: "fake-token-53"})

@@ -20,7 +20,13 @@ legacy_llm_args=()
 agent_args=()
 for arg in "$@"; do
   case "$arg" in
-    router_catalog=*) router_catalog="${arg#*=}"; continue ;;
+    # With --init, docker-init retains the original arguments in /proc/1/cmdline.
+    # The agent can read catalog keys there even after we sanitize its arguments.
+    router_catalog=*)
+      echo "Error: the router_catalog argument is not supported." \
+        "Please use the environment variable OMEGA_ROUTER_CATALOG instead." >&2
+      exit 1
+      ;;
     openaiapi_url=*) legacy_llm_args+=("$arg"); continue ;;
     provider=*|model=*) legacy_llm_args+=("$arg") ;;
     routerCatalogFile=*) continue ;;
