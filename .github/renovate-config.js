@@ -7,7 +7,7 @@ module.exports = {
   requireConfig: false,
   platform: "github",
   forkProcessing: "disable",
-  repositories: ["singnet/Omega"],
+  repositories: ["BGI-Foundry/Omega"],
   extends: ["config:recommended"],
   dependencyDashboardAutoclose: true,
   prCreation: "approval",

@@ -118,7 +118,7 @@
        (0 0 0 0 0 0 0))
 
 !(test (collapse (match &self (dynamic-skill nop (nop $description $args)) ($description $args)))
-       (("Perform no action." ())))
+       (("Perform no action. Use this when there is no unfinished user request and no useful autonomous work to do." ())))
 
 !(test (let $res (nop)
          (= (cons Error (cons $_ $error)) $res))
