@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 PROVIDER_URLS = {
     "OpenAI": "https://api.openai.com/v1/",
     "Anthropic": "https://api.anthropic.com/v1/",
-    "ASICloud": "https://inference.asicloud.cudos.org/v1/",
+    "ASICloud": "https://llm.a.singularitycompute.com/v1/",
     "ASIOne": "https://api.asi1.ai/v1/",
     "OpenRouter": "https://openrouter.ai/api/v1/",
 }
