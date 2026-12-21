@@ -4,8 +4,6 @@ import socket
 import threading
 import time
 import textwrap
-from dataclasses import dataclass
-from time import monotonic
 import auth
 from src.logger import get_logger
 from delivery_queue import PartialDeliveryError, PendingMessages
@@ -14,25 +12,10 @@ from config import config_get_by_key
 
 logger = get_logger(__name__)
 
-
-@dataclass
-class _PendingMessage:
-    source: str
-    body: str
-    received_at: float
-
-    @property
-    def nick(self):
-        return self.source.partition("!")[0]
-
-
 _running = False
 _sock = None
 _sock_lock = threading.Lock()
-_pending_messages = []
-_task_sender = None
-_task_received_at = None
-_task_cancelled = threading.Event()
+_last_message = ""
 _msg_lock = threading.Lock()
 _channel = None
 _connected = False
@@ -58,47 +41,20 @@ def _send(cmd):
         _sock.sendall(wire)
     time.sleep(1)
 
-def _receive_message(source, body):
-    message = _PendingMessage(source, body, monotonic())
-    state = _is_allowed_message(message.nick, body)
-    if state == "allow":
-        with _msg_lock:
-            if body.strip().lower() == "/cancel":
-                _pending_messages[:] = [m for m in _pending_messages if m.source.lower() != source.lower()]
-                if _task_sender == source.lower():
-                    _task_cancelled.set()
-            else:
-                _pending_messages.append(message)
-    elif state == "auth_bound":
-        send_message(f"Authentication successful for {message.nick}.")
-
+def _set_last(msg):
+    global _last_message
+    with _msg_lock:
+        if _last_message == "":
+            _last_message = msg
+        else:
+            _last_message = _last_message + " | " + msg
 
 def getLastMessage():
-    from src.memory_export import is_export_command
-
-    global _task_sender, _task_received_at, _task_cancelled
-    controls = []
-    messages = []
-    timeout = float(config_get_by_key("taskTimeoutSeconds", 0))
+    global _last_message
     with _msg_lock:
-        now = monotonic()
-        for item in _pending_messages:
-            if is_export_command(item.body):
-                controls.append(item.body)
-            elif timeout <= 0 or now - item.received_at < timeout:
-                if not messages:
-                    _task_received_at = item.received_at
-                messages.append(f"{item.nick}: {item.body}")
-                _task_sender = item.source.lower()
-        if messages and _task_cancelled.is_set():
-            # A late response still holds the cancelled task's event.
-            _task_cancelled = threading.Event()
-        _pending_messages.clear()
-
-    # Control replies may perform I/O. Keep the receive thread free to cancel.
-    for command in controls:
-        channels.dispatch_export_command(command)
-    return " | ".join(messages)
+        tmp = _last_message
+        _last_message = ""
+        return tmp
 
 
 def _normalize_nick(nick):
@@ -279,15 +235,20 @@ def _irc_session(channel, server, port, nick):
                     logger.error(f"Join failed: {line}")
                 elif len(parts) > 1 and parts[1] == "433":
                     raise ConnectionError(f"Nickname in use: {line}")
-                elif len(parts) >= 2 and line.startswith(":") and parts[1] == "PRIVMSG":
+                elif line.startswith(":") and " PRIVMSG " in line:
                     try:
                         prefix, trailing = line[1:].split(" PRIVMSG ", 1)
+                        sender_nick = prefix.split("!", 1)[0]
 
                         if " :" not in trailing:
                             continue  # malformed, ignore safely
 
                         msg = trailing.split(" :", 1)[1]
-                        _receive_message(prefix, msg)
+                        state = _is_allowed_message(sender_nick, msg)
+                        if state == "allow":
+                            _set_last(f"{sender_nick}: {msg}")
+                        elif state == "auth_bound":
+                            send_message(f"Authentication successful for {sender_nick}.")
                     except Exception as e:
                         logger.exception(f"Exception caught {repr(e)}")
     finally:
@@ -368,17 +329,6 @@ class IRCChannel(channels.CommChannel):
 
     def receive(self) -> str:
         return getLastMessage()
-
-    # The IRC inbox handles control commands while it still knows each sender.
-    receive_task_input = receive
-
-    @property
-    def task_cancel_event(self):
-        return _task_cancelled
-
-    def task_age(self):
-        with _msg_lock:
-            return monotonic() - _task_received_at if _task_received_at is not None else 0
 
     def send(self, message: str) -> None:
         send_message(message)
