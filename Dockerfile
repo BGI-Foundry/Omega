@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 
 # For maximum integrity, set this to an immutable digest in CI/CD.
-ARG SWIPL_IMAGE=docker.io/library/swipl:10.0.2
+ARG SWIPL_IMAGE=docker.io/library/swipl:11.0.2
 
 # Only plugin requirements reach the install step, so editing plugin code keeps its cache.
 FROM ${SWIPL_IMAGE} AS plugin-requirements-collector
@@ -59,7 +59,7 @@ RUN git clone --depth 1 --branch "${PETTA_REF}" "${PETTA_REPO}" /PeTTa
 RUN git clone --depth 1 --branch "${FAISS_REF}" "${FAISS_REPO}" /faiss
 
 WORKDIR /faiss
-RUN cmake -B build -DFAISS_ENABLE_GPU=OFF -DFAISS_ENABLE_PYTHON=OFF -DBUILD_SHARED_LIBS=OFF \
+RUN cmake -B build -DFAISS_ENABLE_GPU=OFF -DFAISS_ENABLE_PYTHON=OFF -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=OFF \
  && cmake --build build --config Release --parallel \
  && cmake --install build
 
@@ -119,6 +119,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       ca-certificates \
       python3 \
+      python3-packaging \
       libopenblas-dev \
       libblas-dev \
       liblapack-dev \
@@ -131,6 +132,16 @@ RUN apt-get update \
       poppler-utils \
       util-linux \
       curl \
+ && apt-get satisfy -y --no-install-recommends \
+      'libzstd1 (>= 1.5.4+dfsg2-5+deb12u1)' \
+      'zlib1g (>= 1:1.2.13.dfsg-1+deb12u1)' \
+ && if [ "$(dpkg --print-architecture)" = amd64 ]; then \
+      apt-get satisfy -y --no-install-recommends \
+        'nginx (>= 1.22.1-9+deb12u11)' \
+        'nginx-common (>= 1.22.1-9+deb12u11)' \
+        'nginx-light (>= 1.22.1-9+deb12u11)' \
+        'linux-libc-dev (>= 6.1.192-3)'; \
+    fi \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /PeTTa
