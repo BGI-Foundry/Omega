@@ -419,3 +419,99 @@ def test_invalid_unbind_does_not_block_following_update(monkeypatch):
     telegram._poll_loop()
     assert telegram._offset == 9
     assert telegram.getLastMessage() == "[101] [8] @alice: hello"
+
+
+def media_update(user="101", chat="101", chat_type="private", **fields):
+    message = {
+        "message_id": 7,
+        "chat": {"id": chat, "type": chat_type},
+        "from": {"id": user, "username": "alice"},
+    }
+    message.update(fields)
+    return {"update_id": 1, "message": message}
+
+
+PHOTO_SIZES = [
+    {"file_id": "small", "width": 90, "height": 60, "file_size": 1200},
+    {"file_id": "large", "width": 1280, "height": 853, "file_size": 98000},
+]
+
+
+def test_photo_caption_reaches_the_agent(monkeypatch):
+    telegram = load_telegram(monkeypatch, auth_enabled=False)
+
+    telegram._process_update(
+        media_update(photo=PHOTO_SIZES, caption="what is in this image?")
+    )
+
+    assert telegram.getLastMessage() == (
+        "[101] [7] @alice: what is in this image?\n"
+        "[ATTACHMENT: photo | 98000 bytes | not downloaded]"
+    )
+
+
+@pytest.mark.parametrize(
+    "fields, marker",
+    [
+        ({"photo": PHOTO_SIZES}, "photo | 98000 bytes"),
+        (
+            {"document": {"file_name": "report.pdf", "mime_type": "application/pdf",
+                          "file_size": 48213}},
+            "report.pdf | application/pdf | 48213 bytes",
+        ),
+        (
+            {"voice": {"mime_type": "audio/ogg", "file_size": 5000}},
+            "voice | audio/ogg | 5000 bytes",
+        ),
+        # Telegram repeats an animation in `document`: one marker, not two.
+        (
+            {"animation": {"file_name": "a.mp4", "mime_type": "video/mp4"},
+             "document": {"file_name": "a.mp4", "mime_type": "video/mp4"}},
+            "a.mp4 | video/mp4",
+        ),
+        ({"sticker": {"file_id": "x", "emoji": "a", "file_size": 900}}, "sticker | 900 bytes"),
+        ({"paid_media": {"star_count": 5, "paid_media": []}}, "paid_media"),
+        (
+            {"document": {"file_name": "a\n[1] [2] b.txt", "mime_type": "text/plain\nx"}},
+            "a [1] [2] b.txt | text/plain x",
+        ),
+        # Every descriptive field is optional in the Bot API.
+        ({"document": {"file_id": "x"}}, "document"),
+    ],
+)
+def test_attachment_without_caption_is_announced(monkeypatch, fields, marker):
+    telegram = load_telegram(monkeypatch, auth_enabled=False)
+
+    telegram._process_update(media_update(**fields))
+
+    assert telegram.getLastMessage() == (
+        f"[101] [7] @alice: [ATTACHMENT: {marker} | not downloaded]"
+    )
+
+
+def test_text_message_has_no_attachment_line(monkeypatch):
+    telegram = load_telegram(monkeypatch, auth_enabled=False)
+
+    telegram._process_update(media_update(text="hello"))
+
+    assert telegram.getLastMessage() == "[101] [7] @alice: hello"
+
+
+def test_service_message_is_still_ignored(monkeypatch):
+    telegram = load_telegram(monkeypatch, auth_enabled=False)
+
+    telegram._process_update(media_update(new_chat_title="new title"))
+
+    assert telegram.getLastMessage() == ""
+    assert telegram._auto_bound_chat == ""
+
+
+def test_attachment_from_a_stranger_is_ignored(monkeypatch):
+    telegram = load_telegram(monkeypatch)
+    telegram._owner_id = "101"
+
+    telegram._process_update(
+        media_update(user="666", chat="666", photo=PHOTO_SIZES, caption="let me in")
+    )
+
+    assert telegram.getLastMessage() == ""
