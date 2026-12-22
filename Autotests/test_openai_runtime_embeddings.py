@@ -36,7 +36,18 @@ def load_rag_module(monkeypatch, config=None, expected_model="text-embedding-3-l
             self.base_url = base_url
             self.api_key = resolved_api_key
             self.embeddings = FakeEmbeddings()
+            self.closed = False
             created_clients.append(self)
+
+        def close(self):
+            self.closed = True
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            self.close()
+            return False
 
     openai_module = types.ModuleType("openai")
     openai_module.OpenAI = FakeOpenAI
@@ -68,6 +79,7 @@ def test_runtime_openai_embedding_uses_proxy_and_returns_single_vector(monkeypat
     assert len(clients) == 1
     assert clients[0].base_url == "http://gateway:8080/openai/"
     assert clients[0].api_key == "unused"
+    assert clients[0].closed is True
 
 
 def test_runtime_openai_embedding_with_configured_key_uses_sdk_environment(monkeypatch):
@@ -128,7 +140,7 @@ def test_runtime_empty_model_falls_back_to_the_provider_default(monkeypatch):
 
 
 def test_runtime_embedding_failure_logs_the_provider_error(monkeypatch):
-    rag, _ = load_rag_module(
+    rag, clients = load_rag_module(
         monkeypatch,
         config={"embeddingprovider": "ASICloud"},
         error=Exception("Error code: 400 - {'error': 'Model not found'}"),
@@ -142,6 +154,7 @@ def test_runtime_embedding_failure_logs_the_provider_error(monkeypatch):
         rag.cloud_embed("runtime probe")
 
     assert any("Model not found" in message for message in logged)
+    assert clients[0].closed is True
 
 
 def test_memory_metta_routes_openai_embeddings_to_rag_wrapper():
