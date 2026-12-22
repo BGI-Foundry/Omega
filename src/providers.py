@@ -3,6 +3,8 @@ import logging
 from typing import List
 import json
 import copy
+import traceback
+import utils
 
 logger = logging.getLogger(__name__)
 
@@ -282,12 +284,23 @@ def llmRequestContentsNormalized(request):
     return " ".join(contents).translate(str.maketrans({char: " " for char in "[](),.:"})).lower()
 
 def llmProviderChat(request, role):
+    if not isinstance(role, str):
+        # An unresolved MeTTa call includes the prompt after the router name.
+        router = "<unknown>"
+        if isinstance(role, list) and role and isinstance(role[0], str) and role[0].endswith("-LLM-ROUTER"):
+            router = role[0]
+        utils.panic(f"Fatal problem calling LLM. Unknown or invalid LLM router: {router!r}. Check the router catalog.")
+
     try:
-        response = _llmproviders[role].chat(request)
+        stage = "looking up provider by role."
+        provider = _llmproviders[role]
+        stage = f"calling {type(provider).__name__}.chat"
+        response = provider.chat(request)
+        stage = f"validating {type(provider).__name__} response"
         return _validate_response(request, response)
     except Exception:
-        logger.exception("Exception while getting LLM response")
-        return LLMResponse()
+        utils.panic("Fatal problem calling LLM. Possible causes: LLM router catalog (if used), bad provider or model parameters. "
+                    f"LLM failure for role={role!r} while {stage}\n{traceback.format_exc()}")
 
 def _validate_response(request: LLMRequest, response: LLMResponse) -> LLMResponse:
     if (

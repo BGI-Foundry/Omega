@@ -1,3 +1,7 @@
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
 
 import providers
@@ -25,6 +29,52 @@ def _tool_results(request):
 
 NON_STRINGS = pytest.mark.parametrize("value", [42, 4.2, True, None, ["a"], {"k": "v"}],
                                       ids=["int", "float", "bool", "none", "list", "dict"])
+
+
+def _run_provider_chat(script):
+    # A real panic terminates the interpreter, so exercise it in a child process.
+    return subprocess.run(
+        [sys.executable, "-c", "import providers\n" + script], cwd=Path(providers.__file__).parent,
+        capture_output=True, text=True, timeout=10,
+    )
+
+
+def test_provider_chat_reports_unresolved_router_without_logging_prompt():
+    result = _run_provider_chat(
+        'providers.llmProviderChat(None, ["BADdefault-LLM-ROUTER", "segment_user private prompt"])'
+    )
+    assert result.returncode == 1
+    assert "Unknown or invalid LLM router: 'BADdefault-LLM-ROUTER'" in result.stderr
+    assert "private prompt" not in result.stdout + result.stderr
+
+
+def test_provider_chat_panics_on_missing_role():
+    result = _run_provider_chat('providers.llmProviderChat(None, "missing")')
+    assert result.returncode == 1
+    assert "OMEGA STOPPING:" in result.stderr
+    assert "role='missing'" in result.stderr
+    assert "KeyError: 'missing'" in result.stderr
+
+
+def test_provider_chat_panics_with_chained_exception():
+    result = _run_provider_chat("""
+class BrokenProvider:
+    def chat(self, request):
+        try:
+            raise TimeoutError("gateway timed out")
+        except TimeoutError as cause:
+            raise RuntimeError("provider failed") from cause
+
+providers._llmproviders["premium"] = BrokenProvider()
+providers.llmProviderChat("private prompt", "premium")
+""")
+    assert result.returncode == 1
+    assert "OMEGA STOPPING:" in result.stderr
+    assert "role='premium'" in result.stderr
+    assert "BrokenProvider.chat" in result.stderr
+    assert "TimeoutError: gateway timed out" in result.stderr
+    assert "RuntimeError: provider failed" in result.stderr
+    assert "private prompt" not in result.stderr
 
 
 def test_validate_response_valid_call():

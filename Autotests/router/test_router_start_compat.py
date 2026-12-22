@@ -13,10 +13,6 @@ def standalone(app_args):
     return ["-c", script]
 
 
-def failed_cycles(agent):
-    return len(agent.runtime_lines("providers", r"Exception while getting LLM response"))
-
-
 def test_bare_docker_run_without_router_argument_reaches_stub(start_agent, make_stub):
     stub = make_stub("only")
     agent = start_agent(
@@ -26,7 +22,7 @@ def test_bare_docker_run_without_router_argument_reaches_stub(start_agent, make_
     received = agent.wait_stub_request(stub, COMPAT_REQUEST_TIMEOUT)
     assert received, (
         f"stub received no request in {COMPAT_REQUEST_TIMEOUT}s; "
-        f"failed LLM cycles in log: {failed_cycles(agent)}; " + agent.describe())
+        f"fatal errors: {agent.tail.matching('OMEGA STOPPING:')}; " + agent.describe())
     assert stub.requests[0]["body"]["model"] == "model-r66"
 
 

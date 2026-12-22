@@ -1,5 +1,17 @@
+import logging
+import os
 import sys
 from pathlib import Path
+from typing import NoReturn
+
+
+def panic(message: str) -> NoReturn:
+    """Log an unrecoverable error and terminate the entire host process."""
+    try:
+        logging.critical("OMEGA STOPPING: %s", message)
+        logging.shutdown()
+    finally:
+        os._exit(1)
 
 
 def ensureProjectRootOnPythonPath() -> None:
