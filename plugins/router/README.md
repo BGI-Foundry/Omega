@@ -65,10 +65,8 @@ Omega selects the default router when its startup arguments include:
 router=default
 ```
 
-This selects the default routing function. With `router=none`, the harness
-bypasses routing and will use only the first entry in the router catalog, if any.
-If no router catalog at all is found, Omega will build a router catalog with one entry
-if it can find values for provider and model.
+This selects the default routing function. If no router catalog at all is found,
+ Omega will build a router catalog with one entry if it can find values for provider and model.
 
 ### 3. The plugin configuration registers the default router
 
