@@ -11,8 +11,12 @@
 (= (pluginWorkflowCoreSkillsDir) (get-state &test-skills-dir))
 (= (pluginWorkflowCustomSkillsDir) (joinPath ((projectRootDirectory) "tests" "res" "no-custom-skills")))
 
+!(change-state! &test-workflow-messages ())
 (= (send $msg)
-   (progn (change-state! &test-workflow-message $msg) ()))
+   (progn
+     (change-state! &test-workflow-message $msg)
+     (change-state! &test-workflow-messages (append (get-state &test-workflow-messages) ($msg)))
+     ()))
 
 !(change-state! &workflow_active_name "")
 
@@ -119,7 +123,7 @@
        (0 0 0 0 0 0 0))
 
 !(test (collapse (match &self (dynamic-skill nop (nop $description $args)) ($description $args)))
-       (("Perform no action." ())))
+       (("Perform no action. Use this when there is no unfinished user request and no useful autonomous work to do." ())))
 
 !(test (let $res (nop)
          (= (cons Error (cons $_ $error)) $res))
@@ -324,6 +328,10 @@
 
 !(py-call (.cleanup (get-state &test-workspace)))
 !(test (collapse (let $d (researchDir) (strings-concat ($d "/study/00_problem.md")))) ())
-!(collapse (research-complete "study.v0.2"))
-!(test (contains-text (get-state &test-workflow-message) "Research directory is unavailable.") True)
+!(change-state! &test-workflow-messages ())
+!(test (collapse (research-complete "study.v0.2")) ("Research complete, workflow unloaded"))
+!(test (== (get-state &test-workflow-messages)
+           ("Research complete: study.v0.2\nResearch directory is unavailable."
+            "Unloaded workflow: research-workflow"))
+       True)
 !(test (get-state &workflow_active_name) "")

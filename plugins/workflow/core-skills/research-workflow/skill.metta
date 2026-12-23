@@ -65,8 +65,7 @@
        (let $dirs (collapse (researchDir))
          (let $location (if (== $dirs ()) "Research directory is unavailable."
                            (strings-concat ("Results in " (car-atom $dirs) "/" $research-name "/")))
-           (progn (workflow-unload-skills)
-                  (send (strings-concat ("Research complete: " $research-name "\n" $location
-                                         "\nWorkflow unloaded from context.")))
+           (progn (send (strings-concat ("Research complete: " $research-name "\n" $location)))
+                  (workflow-unload-skills)
                   "Research complete, workflow unloaded")))
        (send (file-or-folder-name-error "research name"))))

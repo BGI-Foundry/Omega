@@ -155,6 +155,7 @@ Back up or relocate its contents before freeing the name for a new state volume.
 | `MM_CHANNEL_ID` | `8fjrmabjx7gupy7e5kjznpt5qh` | Target channel ID. |
 | `WS_URL` | *(empty — set at runtime)* | WebSocket endpoint URL (`ws://` or `wss://`). Required when `commchannel=websocket`. |
 | `WS_TOKEN` | *(empty — optional)* | Bearer token sent as `Authorization: Bearer <token>`. Leave empty for an unauthenticated endpoint. |
+| `ws_max_inbound_bytes` | 524288 (512 KiB) | Maximum size of an inbound WebSocket message in bytes, including the JSON envelope. Use a positive integer. Invalid values trigger a warning and fall back to the default. |
 
 | Environment variable | Meaning |
 |---|---|
