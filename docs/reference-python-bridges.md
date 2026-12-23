@@ -95,7 +95,7 @@ Request and response types for the LLM, the provider registry, and the conversio
 | `LLMRequest`, `LLMProvider` | A request (messages, tools, token limit, reasoning mode) and the base class of provider plugins. |
 | `registerLLMProvider(id, provider)` | Register a provider under the id that the `provider` configuration parameter uses. |
 | `llmProviderStart(provider)` | Start the selected provider. |
-| `llmProviderChat(request)` | Send a request to the selected provider and check the response with `_validate_response`. Returns an empty `LLMResponse` if the provider raises an exception. |
+| `llmProviderChat(request, role)` | Send a request to the provider selected by `role` and check the response with `_validate_response`. If provider lookup, `chat`, or response validation raises an exception, call `utils.panic` to log a critical error and terminate the agent with exit code 1. |
 | `getTools(skills)` | Turn the `(name description arguments)` triples from `getSkills` into `LLMTool` objects. |
 | `llmRequestMessage`, `llmToolCallMessage`, `llmToolCallResponseMessage` | Build a message of the types above. |
 | `llmRequest(prompt, episodes, max_tokens, reasoning_mode, tools)` | Build a request from the system message, the other messages, and the tools. |

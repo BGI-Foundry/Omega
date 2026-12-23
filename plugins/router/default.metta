@@ -79,10 +79,17 @@
                          ; INSERT TERMS TO LIST TO FLAG LIKELY COMPLEXITY, USER LOWERCASE TYPE STRING (prompt was converted)
                          ("alert_failed")))))
 
-         ; Create list to check for more than one user message
-         ($segment_user_occurances (collapse (match &plugin-default (prompt_atom "segment_user" $seq) $seq)))
-         ($number_of_user_msgs (size-atom $segment_user_occurances))
-
+         ; Create list to check for more than one user message. 
+         ; Multi-user messages appear with form of:  <message-1> | <message-2> | ... 
+         ; The user messages appear after the other segments.
+         ($segment_user_start (car-atom (collapse (match &plugin-default (prompt_atom "segment_user" $seq) $seq))))
+         ($vertical_bars 
+            (collapse (match &plugin-default (prompt_atom "|" $seq)
+                  (if (> $seq $segment_user_start) 
+                     1
+                     (empty)))))
+         ($number_of_user_msgs (+ 1 (size-atom $vertical_bars)))
+               
          ; Create list to count the total number of tool results and user messages
          ($issues (collapse (match &plugin-default (prompt_atom $atom $seq)
                               (if (or (== $atom "segment_user") (== $atom "segment_tool"))
