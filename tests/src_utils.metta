@@ -27,3 +27,9 @@
          (swrite ("2026-07-30 12:00:00" (newline) "HUMAN_MESSAGE: " "alpha_newline_beta _quote_ _apostrophe_" (newline)))
          "alpha_newline_beta _quote_ _apostrophe_")
        True)
+
+!(test (py-str ()) "")
+; Match PeTTa's py-str representation: concatenation through py-call returns
+; an atom for a non-empty list.
+!(test (py-str ("provider=" OpenAI "retries=" 3))
+       provider=OpenAIretries=3)

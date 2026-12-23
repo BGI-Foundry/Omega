@@ -1,7 +1,6 @@
 !(import! &self ./tests/lib/utils)
 !(import! &self (library lib_import))
 !(import! &self (library lib_patrick))
-!(import! &self (library lib_llm))
 !(import! &self ../src/helper.py)
 !(import! &self ./src/utils)
 

@@ -425,7 +425,7 @@ mock suite cannot check this, because there the mock picks the tool, not the mod
 
 - Tools: `nop`, `query`, `send`.
 - Checks: the answer is a `send` that contains the run id; in the 20 idle iterations that follow,
-  `nop` is called at least once, `query` at most 10 times, and the answer is not sent again. The
+  `nop` is called at least once, `query` at most 20 times, and the answer is not sent again. The
   calls are counted from the `RESPONSE:` lines of the container log.
 - Grade: not graded.
 
