@@ -15,6 +15,88 @@ of approximately 200 lines of code.
 
 ---
 
+## Run Omega in Docker
+
+Ensure that you have [Docker installed](https://docs.docker.com/engine/install/)
+
+Run Omega using the interactive launcher for release `v0.2.1`:
+```bash
+curl -fsSL https://github.com/BGI-Foundry/Omega/raw/refs/tags/v0.2.1/scripts/omega | bash -s -- singularitynet/omega:v0.2.1
+```
+
+To run a specific release, set `TAG` to the desired [release tag](https://github.com/BGI-Foundry/Omega/releases). Use the same tag for the launcher and Docker image:
+```bash
+export TAG=v0.2.1
+curl -fsSL "https://github.com/BGI-Foundry/Omega/raw/refs/tags/$TAG/scripts/omega" | bash -s -- "singularitynet/omega:$TAG"
+```
+
+To stop Omega using the launcher (with `TAG` set as above):
+```bash
+curl -fsSL "https://github.com/BGI-Foundry/Omega/raw/refs/tags/$TAG/scripts/omega" | bash -s -- stop
+```
+
+To start Omega again after a stop, start the same container. It keeps the settings you entered:
+```bash
+docker start omega
+```
+
+To change the settings, rerun the interactive launcher:
+```bash
+curl -fsSL "https://github.com/BGI-Foundry/Omega/raw/refs/tags/$TAG/scripts/omega" | bash -s -- "singularitynet/omega:$TAG"
+```
+
+The launcher replaces the container and asks for all settings again. It keeps
+the `omega-memory` Docker volume with the agent's memory. For a non-interactive
+launch from a checkout, use `scripts/omega start -d "singularitynet/omega:$TAG"`
+with your channel, provider, and other options; see `scripts/omega --help`.
+From a checkout, `scripts/omega stop` stops the container.
+
+The `scripts/omega` launcher and the Docker image must be the same version.
+In `main`, `scripts/omega start` (and the interactive bootstrap) compare the host
+script version with the version baked into the image and abort when both are
+known and differ. A `curl | bash` install has no checkout, so that path warns and
+continues. This check is not present in every older release; always use the same
+release tag for the checkout and the image, for example `git checkout v0.2.1`
+with `singularitynet/omega:v0.2.1`.
+
+### Embedding provider
+
+> When reusing existing memory, **keep the same** embedding provider and model used
+to create it.
+
+Use `-e Local|OpenAI|ASICloud` or `EMBEDDING_PROVIDER` to select the
+embedding provider independently of the LLM provider. Switching can break
+memory writes and searches; equal vector dimensions do not guarantee
+that different models are compatible.
+
+### Memory portability
+
+Memory export is disabled by default. See the [memory portability reference](./docs/reference-memory-portability.md)
+for setup, export controls, archive contents, and import modes.
+
+> **Current limitation:** Memory import does not work in a standalone Omega
+> run. Import and interrupted-import recovery are supported only through Docker
+> using `scripts/omega`, because both operations run from the container
+> entrypoint before the agent loop starts.
+
+Archives are stored in the Docker volume `omega-memory-transfer`. Use the
+launcher to list, download, upload, or delete them; no host directory or group
+setup is required. The archive volume survives `scripts/omega clean`.
+
+To restore a host archive while upgrading, choose the target image and replace
+the archive filename below with your own. Missing images are pulled automatically:
+
+```sh
+image="singularitynet/omega:<tag>"
+archive="omega-memory-<UTC timestamp>-<ID>.tar.gz"
+scripts/omega memory-upload "$HOME/Downloads/$archive" -d "$image"
+scripts/omega start -d "$image" -p OpenAI -t telegram \
+  --memory-import "$archive" \
+  --memory-mode overwrite
+```
+
+---
+
 ## Standalone installation
 
 ### System prerequisites
@@ -102,88 +184,6 @@ securityPolicyPath: ""
 ```
 This disables Omega's filesystem restrictions: the agent can access files with
 the permissions of the OS user running it.
-
-Continue with [Usage](#usage) to select a provider and start the agent.
-
----
-
-## Run Omega in Docker
-
-Ensure that you have [Docker installed](https://docs.docker.com/engine/install/)
-
-> When reusing existing memory, **keep the same** embedding provider and model used
-to create it.
-
-Use `-e Local|OpenAI|ASICloud` or `EMBEDDING_PROVIDER` to select the
-embedding provider independently of the LLM provider. Switching can break
-memory writes and searches; equal vector dimensions do not guarantee
-that different models are compatible.
-
-Run Omega using the interactive launcher for release `v0.2.1`:
-```bash
-curl -fsSL https://github.com/BGI-Foundry/Omega/raw/refs/tags/v0.2.1/scripts/omega | bash -s -- singularitynet/omega:v0.2.1
-```
-
-To run a specific release, set `TAG` to the desired [release tag](https://github.com/BGI-Foundry/Omega/releases). Use the same tag for the launcher and Docker image:
-```bash
-export TAG=v0.2.1
-curl -fsSL "https://github.com/BGI-Foundry/Omega/raw/refs/tags/$TAG/scripts/omega" | bash -s -- "singularitynet/omega:$TAG"
-```
-
-To stop Omega using the launcher (with `TAG` set as above):
-```bash
-curl -fsSL "https://github.com/BGI-Foundry/Omega/raw/refs/tags/$TAG/scripts/omega" | bash -s -- stop
-```
-
-To start Omega again after a stop, start the same container. It keeps the settings you entered:
-```bash
-docker start omega
-```
-
-To change the settings, rerun the interactive launcher:
-```bash
-curl -fsSL "https://github.com/BGI-Foundry/Omega/raw/refs/tags/$TAG/scripts/omega" | bash -s -- "singularitynet/omega:$TAG"
-```
-
-The launcher replaces the container and asks for all settings again. It keeps
-the `omega-memory` Docker volume with the agent's memory. For a non-interactive
-launch from a checkout, use `scripts/omega start -d "singularitynet/omega:$TAG"`
-with your channel, provider, and other options; see `scripts/omega --help`.
-From a checkout, `scripts/omega stop` stops the container.
-
-The `scripts/omega` launcher and the Docker image must be the same version.
-In `main`, `scripts/omega start` (and the interactive bootstrap) compare the host
-script version with the version baked into the image and abort when both are
-known and differ. A `curl | bash` install has no checkout, so that path warns and
-continues. This check is not present in every older release; always use the same
-release tag for the checkout and the image, for example `git checkout v0.2.1`
-with `singularitynet/omega:v0.2.1`.
-
-### Memory portability
-
-Memory export is disabled by default. See the [memory portability reference](./docs/reference-memory-portability.md)
-for setup, export controls, archive contents, and import modes.
-
-> **Current limitation:** Memory import does not work in a standalone Omega
-> run. Import and interrupted-import recovery are supported only through Docker
-> using `scripts/omega`, because both operations run from the container
-> entrypoint before the agent loop starts.
-
-Archives are stored in the Docker volume `omega-memory-transfer`. Use the
-launcher to list, download, upload, or delete them; no host directory or group
-setup is required. The archive volume survives `scripts/omega clean`.
-
-To restore a host archive while upgrading, choose the target image and replace
-the archive filename below with your own. Missing images are pulled automatically:
-
-```sh
-image="singularitynet/omega:<tag>"
-archive="omega-memory-<UTC timestamp>-<ID>.tar.gz"
-scripts/omega memory-upload "$HOME/Downloads/$archive" -d "$image"
-scripts/omega start -d "$image" -p OpenAI -t telegram \
-  --memory-import "$archive" \
-  --memory-mode overwrite
-```
 
 ---
 
