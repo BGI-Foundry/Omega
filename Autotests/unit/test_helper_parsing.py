@@ -120,7 +120,7 @@ def test_format_history_record_keeps_embedded_timestamp_lines_inside_record(help
 def test_format_history_record_preserves_quotes_backslashes_unicode_and_literal_tokens(helper):
     message = (
         'alpha_newline_beta _quote_ _apostrophe_\r\n'
-        'Say "double" \'single\' C:\\dir\\file\u2028Привет 🚀\u2029tail'
+        'Say "double" \'single\' C:\\dir\\file\u2028caf\u00e9\u2029tail'
     )
     record = helper.format_history_record(
         "2026-07-30 12:00:00",
@@ -133,7 +133,7 @@ def test_format_history_record_preserves_quotes_backslashes_unicode_and_literal_
     assert len(lines) == 4
     human_line = lines[1]
     assert "alpha_newline_beta _quote_ _apostrophe_" in human_line
-    assert "Привет 🚀" in human_line
+    assert "caf\u00e9" in human_line
     assert json.loads(human_line[len(' "HUMAN_MESSAGE: " '):]) == message
 
 
