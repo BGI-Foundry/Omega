@@ -66,7 +66,7 @@ Use `false` instead of `true` to disable forwarding explicitly.
 | `maxFeedback` | 50000 (chars) | Ceiling on a single tool call result text fed back into the prompt. |
 | `maxRecallItems` | 20 | Items returned by `query`. |
 | `maxEpisodeRecallLines` | 20 | Lines `episodes` returns on each side of the closest timestamp, up to 41 lines in all. |
-| `maxHistory` | 30000 (chars) | Tail of `memory/history.metta` included in the prompt. |
+| `maxHistory` | 30000 (chars) | Applies separately to the tail of `memory/history.metta` in `HISTORY` and to older tool turns in `request.messages`. The latest turn uses `maxFeedback` per result. Only the final turn's calls and results carry over to a scheduled wake in `request.messages`. |
 | `memoryDirectory` | `./repos/Omega/memory` | Directory containing persistent memory files such as `history.metta`. |
 | `chromaDbPath` | `./chroma_db` | ChromaDB persistence directory used for memory backup and restore. |
 | `embeddingprovider` | `Local` | `Local` (Python-side model), or the id of a provider that serves an OpenAI-compatible `/embeddings` endpoint — `OpenAI` and `ASICloud` are known to. The gateway supplies that provider's key. |

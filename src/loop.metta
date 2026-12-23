@@ -78,6 +78,10 @@
    (if $msgnew (messagesClear)
        (change-state! &messages_all (py-call (providers.retainToolHistory (messagesGet) (maxHistory))))))
 
+; Before idle, carry only this response's tool calls and results into the next wake.
+(= (beginToolResults)
+   (if (== (get-state &loops) 1) (messagesClear) ()))
+
 (= (noNewInputMessage)
    "[NO NEW USER INPUT. CONTINUE ANY UNFINISHED USER REQUEST; OTHERWISE CONTINUE AUTONOMOUS WORK. DO NOT REPEAT THE PREVIOUS RESPONSE. ONLY USE send TO ANSWER AN UNFINISHED REQUEST, FOR GENUINELY NEW INFORMATION, OR WHEN USER INPUT IS NEEDED.]")
 
@@ -124,6 +128,7 @@
                                        ($resp (catch (sread $respstr)))
                                        ($_ (log INFO "loop" (RESPONSE: $resp)))
                                        ($_ (change-state! &error ()))
+                                       ($_ (beginToolResults))
                                        ($sexpr (if (HandleError (quote $resp) $error)
                                                  $error
                                                  (progn (if (llmResponseIsEmpty $response)

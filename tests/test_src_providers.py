@@ -178,12 +178,59 @@ def _batch(*items):
             *(llmToolCallResponseMessage("tool", key, value) for key, value in items)]
 
 
-def test_tool_history_evicts_whole_turns():
+def test_tool_history_evicts_whole_turns_when_no_preview_fits():
     first, second, third = (_batch((key, key * 1000)) for key in ("a", "b", "c"))
     history = first + second + third
-    assert retainToolHistory(history, 1500) == second + third
+    assert retainToolHistory(history, 1100) == second + third
     assert retainToolHistory(history, 0) == third
     assert retainToolHistory(history, 30000) == history
+
+
+def test_large_file_preview_survives_multiple_small_shell_turns():
+    history = _batch(("file", "HEAD" + "x" * 40000 + "TAIL"))
+    previous_size = len(history[-1].content)
+    shells = []
+    for i in range(1, 4):
+        shells.append((f"shell{i}", "s" * 500))
+        history = retainToolHistory(history + _batch(shells[-1]), 30000)
+        results = _tool_results(_request(history))
+        key, preview = results[0]
+        assert key == "file"
+        assert results[1:] == shells
+        assert 28000 < len(preview) < previous_size
+        assert preview.startswith("HEAD") and preview.endswith("TAIL")
+        assert preview.count("[truncated]") == 1
+        previous_size = len(preview)
+
+
+def test_short_results_leave_the_remaining_budget_for_large_results():
+    short = "s" * 20
+    large = "x" * 35000
+    previous = _batch(("file", large), ("nop", short), ("pin", short), ("send", short))
+    latest = _batch(("shell", "done"))
+    results = _tool_results(_request(retainToolHistory(previous + latest, 30000)))
+    assert results[0][0] == "file"
+    assert 29500 < len(results[0][1]) < 30000
+    assert results[1:] == [("nop", short), ("pin", short), ("send", short), ("shell", "done")]
+
+
+def test_large_results_share_space_after_short_results_are_kept():
+    previous = _batch(("a", "x" * 35000), ("b", "short"), ("c", "y" * 35000))
+    kept = retainToolHistory(previous + _batch(("d", "done")), 30000)
+    results = _tool_results(_request(kept))
+    assert 14500 < len(results[0][1]) < 15000
+    assert len(results[0][1]) == len(results[2][1])
+    assert results[1] == ("b", "short")
+
+
+def test_missing_content_counts_as_empty_during_truncation():
+    previous = _batch(("a", None), ("b", "x" * 35000))
+    previous[0].content = previous[1].content = None
+    latest = _batch(("c", "done"))
+    kept = retainToolHistory(previous + latest, 30000)
+    assert kept[:3] == previous[:3]
+    assert "[truncated]" in kept[3].content
+    assert kept[4:] == latest
 
 
 def test_empty_replies_do_not_accumulate_continuation_messages():
@@ -191,6 +238,12 @@ def test_empty_replies_do_not_accumulate_continuation_messages():
     empty = [llmRequestMessage("user", "continue")]
     assert retainToolHistory(empty, 30000) == []
     assert retainToolHistory(turn + empty, 30000) == turn
+
+
+def test_scheduled_wake_keeps_all_calls_and_results_from_the_final_turn():
+    # Before idle the loop drops the request, leaving only the assistant and tools.
+    final = _batch(("a", "x" * 50000), ("b", "value"))[1:]
+    assert retainToolHistory(final, 30000) == final
 
 
 def test_fresh_results_reach_model_in_full_alongside_previous_instructions():

@@ -369,35 +369,42 @@ def retainToolHistory(messages, budget):
     turns = []
     end = len(messages)
     for i in range(len(messages) - 1, -1, -1):
-        if messages[i].role != "user":
+        # After idle, the first turn starts with the assistant's tool calls.
+        if messages[i].role != "user" and not (i == 0 and messages[i].role == "assistant"):
             continue
         turn = messages[i:end]
         end = i
-        results = [m for m in turn if m.role == "tool"]
-        if not results:
+        sizes = [len(m.content or "") for m in turn if m.role == "tool"]
+        if not sizes:
             continue
         if not turns:
             # The loop already applies maxFeedback to each fresh result.
             turns.append(turn)
             continue
 
-        budget -= sum(len(m.content) for m in turn if m.role != "tool")
+        budget -= sum(len(m.content or "") for m in turn if m.role != "tool")
         calls = (call for m in turn if m.role == "assistant" for call in m.calls)
         for call in calls:
             budget -= len(json.dumps([call.id, call.name, call.arguments], ensure_ascii=False))
-        size = sum(len(m.content) for m in results)
+        size = sum(sizes)
         if size <= budget:
             turns.append(turn)
             budget -= size
             continue
 
-        # Keep a preview of the preceding turn if it cannot fit in full.
+        # Keep short results whole, then share the remaining space among long ones.
+        for n, length in enumerate(sorted(sizes)):
+            limit = budget // (len(sizes) - n)
+            if length > limit:
+                break
+            budget -= length
+
+        # Symmetric cuts replace the previous marker when a preview shrinks again.
         marker = "\n[truncated]\n"
-        limit = budget // len(results)
-        if len(turns) == 1 and limit >= len(marker) + 2:
+        if limit >= len(marker) + 2:
             half = (limit - len(marker)) // 2
             for j, message in enumerate(turn):
-                if message.role == "tool" and len(message.content) > limit:
+                if message.role == "tool" and len(message.content or "") > limit:
                     text = message.content[:half] + marker + message.content[-half:]
                     turn[j] = llmToolCallResponseMessage("tool", message.callid, text)
             turns.append(turn)

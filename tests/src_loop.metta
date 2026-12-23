@@ -11,12 +11,15 @@
    (let* (($call (py-call (.with_id (py-call (.with_name (py-call (providers.LLMToolCall)) $name)) $id)))
           ($calls (py-call (utils.listAppend (py-call (utils.listNew)) $call))))
      (progn (messagesAppend (llmRequestMessage role "user" content $input))
+            (beginToolResults)
             (messagesAppend (llmToolCallMessage role "assistant" calls $calls content "[TOOL CALL]"))
             (messagesAppend (llmToolCallResponseMessage role "tool" callid $id content $result)))))
 
 !(messagesClear)
+!(change-state! &loops 3)
 !(toolTurn "read and fetch" "read-file" "a" "file-value")
 !(prepareToolHistory False)
+!(change-state! &loops 2)
 !(toolTurn "continue" "shell" "b" "shell-value")
 !(prepareToolHistory False)
 !(messagesAppend (llmRequestMessage role "user" content "continue"))
@@ -27,4 +30,20 @@
 
 ; A new input starts with no tool results from the previous request.
 !(prepareToolHistory True)
+!(test (py-call (.__len__ (messagesGet))) 0)
+
+; Only the final assistant call and its result carry over to a scheduled wake.
+!(change-state! &loops 2)
+!(toolTurn "continue" "nop" "old" "old-result")
+!(prepareToolHistory False)
+!(change-state! &loops 1)
+!(toolTurn "continue" "nop" "last" "last-result")
+!(prepareToolHistory False)
+!(test (py-call (.__len__ (messagesGet))) 2)
+!(test (contains-text (py-call (.__repr__ (messagesGet))) "last-result") True)
+
+; An empty final response must not bring back earlier results.
+!(messagesAppend (llmRequestMessage role "user" content "continue"))
+!(beginToolResults)
+!(prepareToolHistory False)
 !(test (py-call (.__len__ (messagesGet))) 0)
