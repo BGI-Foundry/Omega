@@ -1,10 +1,10 @@
 !(import! &self ./tests/res/router_setup)
 !(installRouterTestCatalog)
 
-; Basic prompts stay routine; failure signals and multiple user turns escalate.
+; Basic prompts stay routine; failure signals and batched user messages escalate.
 !(test (default-LLM-ROUTER "segment_user hello") routine)
 !(test (default-LLM-ROUTER "segment_user hello segment_tool alert_failed") premium)
-!(test (default-LLM-ROUTER "segment_user first segment_user second") premium)
+!(test (default-LLM-ROUTER "segment_user first | second") premium)
 
 ; Nine issues are routine; the tenth selects premium.
 !(test (default-LLM-ROUTER "segment_user hello segment_tool one segment_tool two segment_tool three segment_tool four segment_tool five segment_tool six segment_tool seven segment_tool eight") routine)

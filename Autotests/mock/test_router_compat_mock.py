@@ -131,16 +131,12 @@ def test_single_role_catalog_serves_tool_failure_from_routine():
     _assert_served_by_routine_or_rejected(*_run_probe(source))
 
 
-def test_two_separate_irc_messages_select_premium():
+def test_two_batched_irc_messages_select_premium():
     source = PRELUDE + CONFIG_PRELUDE + f"""
 !(import! &self {OMEGA_DIR}/src/channels.py)
 !(import! &self ./src/plugin)
 !(loadPlugin (python "irc" "./channels"))
 !(py-call (router_recorder.select_irc_channel))
-(= (receiveIrcMessage $message)
-   (progn
-      (py-call (irc._set_last $message))
-      (userMsg (string-safe (repr (py-call (channels.commChannelReceive)))))))
 (= (command-line)
    ("config=./tests/res/router_config_catalog.yaml"))
 !(initConfig)
@@ -148,9 +144,10 @@ def test_two_separate_irc_messages_select_premium():
 !(py-call (router_recorder.register "OpenAIAPI"))
 !(py-call (router_recorder.register "Anthropic"))
 !(llmProvidersInitialize)
-!(test (let* (($alice (receiveIrcMessage "alice: hi"))
-              ($bob (receiveIrcMessage "bob: yo")))
-         (serve default (pingRequest (listOf $alice $bob))))
+!(py-call (irc._set_last "alice: hi"))
+!(py-call (irc._set_last "bob: yo"))
+!(test (let $batch (userMsg (string-safe (repr (py-call (channels.commChannelReceive)))))
+         (serve default (pingRequest (listOf $batch))))
        catalog/premium@premium-model@ANTHROPIC_API_KEY)
 """
     _assert_all_passed(*_run_probe(source), 1)
