@@ -110,6 +110,9 @@ TG_POLL_TIMEOUT: 20
 WS_URL: ""
 # Optional bearer token sent as `Authorization: Bearer <token>`.
 WS_TOKEN: ""
+# Maximum inbound WebSocket message size in bytes, including the JSON envelope.
+# Use a positive integer. Missing or invalid values default to 524288 (512 KiB).
+ws_max_inbound_bytes: 524288
 
 # Mock channel
 # Enabled with commchannel: test

@@ -56,7 +56,9 @@ def _resolve_knowledge_dir():
 
 
 def _file_hash(filepath):
-    return hashlib.md5(open(filepath, "rb").read()).hexdigest()
+    # Keep the existing change-detection hashes so unchanged files skip re-indexing.
+    with open(filepath, "rb") as source:
+        return hashlib.md5(source.read(), usedforsecurity=False).hexdigest()
 
 
 def _decode_metta(s):
@@ -199,20 +201,23 @@ def cloud_embed_batch(texts):
     provider = str(config_get_by_key("embeddingprovider", "OpenAI"))
     model = embedding_model(provider, config_get_by_key("embeddingModel", ""))
     proxy_url = config_get_by_key("GATEWAY_URL")
+    client_kwargs = {}
     if proxy_url:
-        client = openai.OpenAI(base_url=f"{proxy_url.rstrip('/')}/{provider.lower()}/", api_key="unused")
-    else:
-        client = openai.OpenAI()
+        client_kwargs = {
+            "base_url": f"{proxy_url.rstrip('/')}/{provider.lower()}/",
+            "api_key": "unused"
+        }
     embeddings = []
-    try:
-        for start in range(0, len(texts), batch_size):
-            resp = client.embeddings.create(
-                model=model, input=texts[start:start + batch_size]
-            )
-            embeddings.extend(item.embedding for item in resp.data)
-    except Exception as e:
-        logger.error(f"Embedding request failed: provider={provider} model={model}: {e}")
-        raise RuntimeError(f"Embedding request failed: {e}") from e
+    with openai.OpenAI(**client_kwargs) as client:
+        try:
+            for start in range(0, len(texts), batch_size):
+                resp = client.embeddings.create(
+                    model=model, input=texts[start:start + batch_size]
+                )
+                embeddings.extend(item.embedding for item in resp.data)
+        except Exception as e:
+            logger.error(f"Embedding request failed: provider={provider} model={model}: {e}")
+            raise RuntimeError(f"Embedding request failed: {e}") from e
     return embeddings
 
 
@@ -409,7 +414,8 @@ def _index_knowledge(embedding_selection):
                 logger.warning(f"{filename}: could not delete old chunks, stale chunks may remain: {e}")
 
             # Chunk and embed
-            text = open(filepath, "r", encoding="utf-8").read()
+            with open(filepath, "r", encoding="utf-8") as source:
+                text = source.read()
             chunks = _chunk_markdown(text, filename)
             if not chunks:
                 continue
