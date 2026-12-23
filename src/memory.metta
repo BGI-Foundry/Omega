@@ -33,22 +33,27 @@
          (read_file_tail $history_file (maxHistory))
          "")))
 
+(= (formatHistoryRecord $ts $lastmessage $response $msgnew $err)
+   (let* (($resp_str (swrite $response))
+          ($err_str (if (== $err ()) "" (swrite $err))))
+     (if $msgnew
+         (py-call (helper.format_history_record $ts $lastmessage $resp_str 1 $err_str))
+         (py-call (helper.format_history_record $ts "" $resp_str 0 $err_str)))))
+
+(= (formatHistoryNote $ts $text)
+   (py-call (helper.format_history_note $ts $text)))
+
 (= (addToHistory $lastmessage $response $msgnew)
-   (if $msgnew
-       (if (== (get-state &error) ())
-           (appendToHistory ((get_time_as_string) (newline) "HUMAN_MESSAGE: " $lastmessage (newline) $response (newline)))
-           (appendToHistory ((get_time_as_string) (newline) "HUMAN_MESSAGE: " $lastmessage (newline) $response (newline) ERROR_FEEDBACK: (get-state &error))))
-       (if (== (get-state &error) ())
-           (appendToHistory ((get_time_as_string) (newline) $response (newline)))
-           (appendToHistory ((get_time_as_string) (newline) $response (newline) ERROR_FEEDBACK: (get-state &error))))))
+   (appendToHistory
+     (formatHistoryRecord (get_time_as_string) $lastmessage $response $msgnew (get-state &error))))
 
 (= (embed $str)
    (if (== (embeddingprovider) Local)
        (py-call (lib_llm_ext.useLocalEmbedding $str))
        (py-call (rag.cloud_embed $str))))
 
-(= (appendToHistory $addition)
-   (append-file-raw (library Omega ./memory/history.metta) (swrite $addition)))
+(= (appendToHistory $record)
+   (append-file-raw (library Omega ./memory/history.metta) $record))
 
 (= (remember $str)
    (case (catch (py-call (lib_chromadb.remember $str (embed $str) (get_time_as_string))))

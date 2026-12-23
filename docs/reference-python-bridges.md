@@ -76,6 +76,8 @@ String, time, path, and version utilities used by the loop and the tools.
 
 | Function | Purpose |
 |---|---|
+| `format_history_record(timestamp, last_message, response_sexpr, has_new_message, error_sexpr="")` | Format one timestamped `memory/history.metta` S-expression record, quoting plain string fields with `json.dumps` and escaping line breaks in pre-serialized S-expression fields. |
+| `format_history_note(timestamp, text)` | Format one timestamped `memory/history.metta` S-expression carrying a plain text note (used by OpenClaw result collection). |
 | `extract_timestamp(line)` | Parse the timestamp in a `memory/history.metta` line, or return `None`. |
 | `around_time(ts, n)` | Backs `(episodes ts)`. Finds the line of `memory/history.metta` whose timestamp is closest to `ts` and returns it with up to `n` lines before and after it, at most `2n+1` lines, each prefixed with its line number. |
 | `normalize_string(obj)` | Render a tool result into a string. Bytes are decoded as UTF-8, and characters that are not valid UTF-8 are dropped. |
