@@ -1,7 +1,8 @@
-torch==2.12.1
+torch==2.13.0
+setuptools==84.2.1
 chromadb==1.5.9
 openai==2.38.0
-transformers==5.10.4
+transformers==5.25.0
 sentence-transformers==5.6.0
 import-kb==0.2.5
 py-landlock==0.1.1
