@@ -21,6 +21,7 @@ import sys
 from pathlib import Path
 
 MEMORY_PATH = "/PeTTa/repos/Omega/memory"
+PROMPTS_PATH = "/PeTTa/repos/Omega/prompts"
 root = Path(os.environ["FAKE_DOCKER_ROOT"])
 volumes = root / "volumes"
 containers = root / "containers"
@@ -161,6 +162,10 @@ if args[:1] == ["run"]:
         script = command[1]
         for target in sorted(mounts, key=len, reverse=True):
             script = re.sub(re.escape(target) + r"(?=[/\"'\s;]|$)", str(volume(mounts[target])), script)
+        if MEMORY_PATH not in mounts:
+            script = script.replace(MEMORY_PATH, str(root / "image-memory"))
+        if PROMPTS_PATH not in mounts:
+            script = script.replace(PROMPTS_PATH, str(root / "image-prompts"))
         environment = os.environ.copy()
         environment["TMPDIR"] = str(root)
         if os.environ.get("FAKE_DOCKER_CP_FAILS") and {"omegaclaw-memory", "omega-memory"} <= sources:
@@ -194,9 +199,12 @@ def docker_root(tmp_path):
     image_memory = root / "image-memory"
     (image_memory / "chroma_db").mkdir(parents=True)
     (image_memory / "history.metta").write_text("")
-    (image_memory / "prompt.txt").write_text("omega prompt\n")
-    (image_memory / "prompt_ASICloud.txt").write_text("omega asicloud prompt\n")
-    (image_memory / "tg_prompt.txt").write_text("omega telegram prompt\n")
+    image_prompts = root / "image-prompts"
+    image_prompts.mkdir()
+    (image_prompts / "prompt.txt").write_text("omega prompt\n")
+    (image_prompts / "prompt_ASICloud.txt").write_text("omega asicloud prompt\n")
+    (image_prompts / "prompt_OpenRouter.txt").write_text("omega openrouter prompt\n")
+    (image_prompts / "prompt_Telegram.txt").write_text("omega telegram prompt\n")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     docker = bin_dir / "docker"
@@ -286,6 +294,25 @@ def test_start_rejects_invalid_embedding_provider_before_docker(docker_root, mon
     assert not _calls(docker_root)
 
 
+@pytest.mark.parametrize("channel", ["mattermost", "bogus"])
+def test_start_rejects_unsupported_channel_before_docker(docker_root, channel):
+    result = _launcher(docker_root, "start", "-t", channel)
+
+    assert result.returncode == 1
+    assert f"Unsupported commchannel: {channel}" in result.stderr
+    assert not _calls(docker_root)
+
+
+@pytest.mark.parametrize("channel", ["irc", "telegram", "slack", "websocket", "test"])
+def test_start_accepts_supported_channel(docker_root, monkeypatch, channel):
+    monkeypatch.setenv("TEST_SERVER_IP", "127.0.0.1")
+
+    result = _launcher(docker_root, "start", "-t", channel)
+
+    assert result.returncode == 0, result.stderr
+    assert _started_agent(docker_root)
+
+
 @pytest.mark.parametrize("interrupted", [False, True])
 def test_migration_recovery_links_use_release_tag(docker_root, interrupted):
     if interrupted:
@@ -302,7 +329,7 @@ def test_migration_recovery_links_use_release_tag(docker_root, interrupted):
         if line.startswith("Recovery instructions: ")
     ]
     expected = (
-        "https://github.com/singnet/Omega/blob/v0.1.22/"
+        "https://github.com/BGI-Foundry/Omega/blob/v0.1.22/"
         "docs/reference-memory-migration.md#recovering-an-interrupted-memory-migration"
     )
     assert links == [expected] * (2 if interrupted else 1)
@@ -319,9 +346,9 @@ def test_first_start_copies_old_memory_except_prompts(docker_root):
     assert _read(new / "chroma_db" / "chroma.sqlite3") == "old long-term memory"
     assert _read(new / ".channel" / "authenticated-user.json") == '{"user": "owner"}'
     assert _read(new / "saved note.txt") == "kept by the agent"
-    assert _read(new / "prompt.txt") == "omega prompt\n"
-    assert _read(new / "prompt_ASICloud.txt") == "omega asicloud prompt\n"
-    assert _read(new / "tg_prompt.txt") == "omega telegram prompt\n"
+    assert not (new / "prompt.txt").exists()
+    assert not (new / "prompt_ASICloud.txt").exists()
+    assert not (new / "tg_prompt.txt").exists()
     assert any("--volume omega-state:/var/lib/omega-state" in call for call in _calls(docker_root))
     assert _started_agent(docker_root)
 
@@ -382,6 +409,45 @@ def test_existing_new_volume_is_left_untouched(docker_root):
     assert result.returncode == 0, result.stderr
     assert _snapshot(new) == {"history.metta": "(new history)\n"}
     assert _container_state(docker_root, "omegaclaw") == "running"
+
+
+def test_start_removes_legacy_prompts_from_memory_volume(docker_root):
+    memory = docker_root / "volumes" / "omega-memory"
+    memory.mkdir()
+    legacy = ["prompt.txt", "prompt_ASICloud.txt", "prompt_OpenRouter.txt", "tg_prompt.txt"]
+    for name in legacy:
+        (memory / name).write_text("old prompt")
+    (memory / "prompt_custom.txt").write_text("user note")
+    (memory / "history.metta").write_text("(kept history)\n")
+
+    result = _launcher(docker_root, "start", "-d", IMAGE)
+
+    assert result.returncode == 0, result.stderr
+    for name in legacy:
+        assert not (memory / name).exists()
+    assert _read(memory / "prompt_custom.txt") == "user note"
+    assert _read(memory / "history.metta") == "(kept history)\n"
+
+
+def test_start_replaces_existing_prompts_on_legacy_image(docker_root):
+    shutil.rmtree(docker_root / "image-prompts")
+    image_memory = docker_root / "image-memory"
+    (image_memory / "prompt.txt").write_text("legacy omega prompt\n")
+    (image_memory / "prompt_ASICloud.txt").write_text("legacy omega asicloud prompt\n")
+    (image_memory / "prompt_OpenRouter.txt").write_text("legacy omega openrouter prompt\n")
+    (image_memory / "tg_prompt.txt").write_text("legacy omega telegram prompt\n")
+
+    memory = docker_root / "volumes" / "omega-memory"
+    memory.mkdir()
+    existing = ["prompt.txt", "prompt_ASICloud.txt", "prompt_OpenRouter.txt", "tg_prompt.txt"]
+    for name in existing:
+        (memory / name).write_text("old prompt")
+
+    result = _launcher(docker_root, "start", "-d", IMAGE)
+
+    assert result.returncode == 0, result.stderr
+    for name in existing:
+        assert _read(memory / name) == _read(image_memory / name)
 
 
 def test_without_old_volume_agent_starts_on_image_memory(docker_root):
@@ -541,14 +607,14 @@ def test_failed_file_copy_restores_previous_state(docker_root):
     assert not _started_agent(docker_root)
 
 
-def test_telegram_prompt_comes_from_image(docker_root):
+def test_telegram_prompt_is_not_copied_from_old_volume(docker_root):
     old = _install_omegaclaw(docker_root)
     (old / "tg_prompt.txt").write_text("dev build telegram prompt\n")
 
     result = _launcher(docker_root, "start", "-d", IMAGE)
 
     assert result.returncode == 0, result.stderr
-    assert _read(docker_root / "volumes" / "omega-memory" / "tg_prompt.txt") == "omega telegram prompt\n"
+    assert not (docker_root / "volumes" / "omega-memory" / "tg_prompt.txt").exists()
 
 
 def test_image_without_omega_memory_layout_aborts(docker_root):
@@ -584,7 +650,7 @@ def test_interrupted_copy_is_redone(docker_root):
     assert result.returncode == 0, result.stderr
     assert _read(new / "history.metta") == "(old history)\n"
     assert _read(new / "chroma_db" / "chroma.sqlite3") == "old long-term memory"
-    assert _read(new / "prompt.txt") == "omega prompt\n"
+    assert not (new / "prompt.txt").exists()
     assert (old / ".migrated-to-omega").exists()
     assert _started_agent(docker_root)
 
@@ -675,6 +741,7 @@ def test_migration_containers_carry_the_label(docker_root):
     helper_runs = [
         call for call in _calls(docker_root)
         if call.startswith("run --rm") and "--entrypoint sh " in call
+        and "omega-memory:/target" not in call
     ]
     assert len(helper_runs) >= 4
     assert all(f"--label {MIGRATION_LABEL}" in call for call in helper_runs)
@@ -744,7 +811,7 @@ def test_run_interrupted_before_the_image_files_is_redone(docker_root):
 
     assert result.returncode == 0, result.stderr
     assert _read(new / "history.metta") == "(old history)\n"
-    assert _read(new / "prompt.txt") == "omega prompt\n"
+    assert not (new / "prompt.txt").exists()
     assert _started_agent(docker_root)
 
 
@@ -851,10 +918,9 @@ def test_start_selects_binding_secret(docker_root, monkeypatch):
         return run.split("OMEGA_AUTH_SECRET=", 1)[1].split()[0]
 
     monkeypatch.delenv("OMEGA_AUTH_SECRET", raising=False)
-    first = start_secret()
-    second = start_secret()
-    assert first != second
-    assert len(bytes.fromhex(first)) == len(bytes.fromhex(second)) == 16
+    generated = {start_secret() for _ in range(3)}
+    assert len(generated) > 1
+    assert all(len(code) == 6 and code.isascii() and code.isdigit() for code in generated)
 
     monkeypatch.setenv("OMEGA_AUTH_SECRET", "configured-secret")
     assert start_secret() == "configured-secret"
