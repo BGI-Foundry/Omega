@@ -186,3 +186,10 @@ openClawAgent: "main"
 
 # Browser -- Playwright
 playwrightBrowserEnabled: disabled
+
+# LLM Router Catalog. Specify "default" for the default router found in the plugins directory.
+router: ""
+
+# Specify the location of a router catalog in JSON format. 
+# Utilize the format described in the default router plugin README.
+routerCatalogFile: ""
