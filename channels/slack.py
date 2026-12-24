@@ -1,6 +1,8 @@
 import json
 import os
 import re
+import stat
+import tempfile
 import threading
 import time
 import urllib.error
@@ -18,6 +20,9 @@ _running = False
 _last_message = ""
 _msg_lock = threading.Lock()
 _state_lock = threading.Lock()
+_attachment_lock = threading.Lock()
+_attachment_dir = None
+_ATTACHMENT_TTL_SECONDS = 3600
 
 _bot_token = ""
 _channel_id = ""
@@ -97,7 +102,47 @@ def _download_file(url, timeout=30):
             logger.exception(f"Slack file download failed: {url}")
             attach = None
         return attach
-        
+
+
+def _cleanup_expired_attachments(directory):
+    cutoff = time.time() - _ATTACHMENT_TTL_SECONDS
+    try:
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                    if stat.S_ISREG(info.st_mode) and info.st_mtime <= cutoff:
+                        os.unlink(entry.path)
+                except OSError as exc:
+                    logger.warning("Failed to clean up Slack attachment: %s", exc)
+    except OSError as exc:
+        logger.warning("Failed to scan Slack attachment directory: %s", exc)
+
+
+def _save_attachment(name, data):
+    global _attachment_dir
+    suffix = os.path.splitext(name)[1]
+    if not re.fullmatch(r"\.[a-zA-Z0-9]{1,16}", suffix):
+        suffix = ""
+
+    # Serialize saves with shutdown without blocking the agent's message lock.
+    with _attachment_lock:
+        if not _running:
+            raise OSError("Slack stopped during attachment download")
+        if _attachment_dir is None:
+            _attachment_dir = tempfile.TemporaryDirectory(prefix="omega-slack-")
+        else:
+            _cleanup_expired_attachments(_attachment_dir.name)
+        fh = tempfile.NamedTemporaryFile(dir=_attachment_dir.name, suffix=suffix, delete=False)
+        try:
+            with fh:
+                fh.write(data)
+        except OSError:
+            os.unlink(fh.name)
+            raise
+        return fh.name
+
+
 def _set_last(msg):
     global _last_message
     with _msg_lock:
@@ -417,16 +462,12 @@ def _poll_channel(channel_id):
                     mime = f.get("mimetype", "")
                     size = f.get("size", 0)
                     file_info.append(f"[ATTACHMENT: {name} | {mime} | {size} bytes | {url}]")
-                    # Download content to /tmp for agent access, check file size first -- must be below maximum.
                     if url:
                         if size <= SL_MAX_FILE_SIZE_BYTES:
                             file_data = _download_file(url, timeout=30)
                             if file_data:
-                                safe_name = name.replace("/", "_")
-                                tmp_path = f"/tmp/slack_attachment_{safe_name}"
                                 try:
-                                    with open(tmp_path, "wb") as fh:
-                                        fh.write(file_data)
+                                    tmp_path = _save_attachment(name, file_data)
                                     file_info.append(f"[SAVED: {tmp_path}]")
                                 except Exception as exc:
                                     logger.exception(f"Failed to save Slack attachment: {exc}")
@@ -568,8 +609,12 @@ def start_slack(channel_id, poll_interval=60):
 
 
 def stop_slack():
-    global _running
+    global _running, _attachment_dir
     _running = False
+    with _attachment_lock:
+        if _attachment_dir is not None:
+            _attachment_dir.cleanup()
+            _attachment_dir = None
 
 
 def send_message(text):
