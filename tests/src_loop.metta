@@ -28,7 +28,20 @@
 !(test (contains-text (py-call (.__repr__ (get-state &request))) "file-value") True)
 !(test (contains-text (py-call (.__repr__ (get-state &request))) "shell-value") True)
 
-; A new input starts with no tool results from the previous request.
+; A follow-up queued during a tool call must receive the pending result.
+!(messagesClear)
+!(toolTurn "place one order" "read-file" "config" "old-instructions")
+!(prepareToolHistory False)
+!(toolTurn "continue" "shell" "order" "ORDER_42")
+!(prepareToolHistory True)
+!(messagesAppend (llmRequestMessage role "user" content "When will it arrive?"))
+!(change-state! &followup (llmRequest (llmRequestMessage role "system" content "prompt")
+                                     (messagesGet) 6000 "medium" (py-call (utils.listNew))))
+!(test (contains-text (py-call (.__repr__ (get-state &followup))) "ORDER_42") True)
+!(test (contains-text (py-call (.__repr__ (get-state &followup))) "old-instructions") False)
+!(test (contains-text (py-call (.__repr__ (get-state &followup))) "When will it arrive?") True)
+
+; Without another tool call, the next user message must not replay that result.
 !(prepareToolHistory True)
 !(test (py-call (.__len__ (messagesGet))) 0)
 

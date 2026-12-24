@@ -240,6 +240,15 @@ def test_empty_replies_do_not_accumulate_continuation_messages():
     assert retainToolHistory(turn + empty, 30000) == turn
 
 
+def test_new_input_keeps_only_pending_calls_and_their_results():
+    older = _batch(("old", "already seen"))
+    latest = _batch(("a", "x" * 50000), ("b", "ORDER_42"))
+    assert pendingToolResults(older + latest) == latest[1:]
+    assert pendingToolResults(latest[1:]) == latest[1:]
+    assert pendingToolResults(latest + [llmRequestMessage("user", "continue")]) == []
+    assert pendingToolResults([]) == []
+
+
 def test_scheduled_wake_keeps_all_calls_and_results_from_the_final_turn():
     # Before idle the loop drops the request, leaving only the assistant and tools.
     final = _batch(("a", "x" * 50000), ("b", "value"))[1:]

@@ -75,8 +75,9 @@
      (change-state! &messages_all (py-call (utils.listAppend $episodic $item)))))
 
 (= (prepareToolHistory $msgnew)
-   (if $msgnew (messagesClear)
-       (change-state! &messages_all (py-call (providers.retainToolHistory (messagesGet) (maxHistory))))))
+   (change-state! &messages_all
+       (if $msgnew (py-call (providers.pendingToolResults (messagesGet)))
+           (py-call (providers.retainToolHistory (messagesGet) (maxHistory))))))
 
 ; Before idle, carry only this response's tool calls and results into the next wake.
 (= (beginToolResults)

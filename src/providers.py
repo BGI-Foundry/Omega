@@ -363,13 +363,23 @@ def llmResponseToSExpr(response: LLMResponse) -> str:
         return sexpr + ")"
 
 
+def pendingToolResults(messages):
+    """Keep only the calls and results appended since the last model request."""
+    start = len(messages)
+    while start and messages[start - 1].role == "tool":
+        start -= 1
+    if 0 < start < len(messages) and messages[start - 1].role == "assistant":
+        return messages[start - 1:]
+    return []
+
+
 def retainToolHistory(messages, budget):
     """Keep the latest tool turn intact. Only older turns count against maxHistory."""
     budget = int(budget)
     turns = []
     end = len(messages)
     for i in range(len(messages) - 1, -1, -1):
-        # After idle, the first turn starts with the assistant's tool calls.
+        # A wake or a new user message can carry over pending calls without their prompt.
         if messages[i].role != "user" and not (i == 0 and messages[i].role == "assistant"):
             continue
         turn = messages[i:end]
