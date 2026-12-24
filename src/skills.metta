@@ -89,6 +89,9 @@
           (translatePredicate (read_file_to_string $file $content ()))
           $content))
 
+(= (make-dirs $path)
+   (py-call (fileio.make_dirs $path)))
+
 (= (write-file $file $str)
    (py-call (fileio.write_file $file $str)))
 
@@ -119,10 +122,10 @@
 (= (get-io-policy)
    (py-call (policy.get_allowed_policy_paths (securityPolicyPath))))
 
-!(import_prolog_functions_from_file (library Omega ./src/skills.pl) (shell first_char gc read_file_tail))
+!(import_prolog_functions_from_file (joinPath ((projectRootDirectory) "src" "skills.pl")) (shell first_char gc read_file_tail read_metta_tool_expression))
 
 (= (metta $str)
-   (let $code (sread $str)
+   (let $code (read_metta_tool_expression $str)
         (repr (swrite (eval $code)))))
 
 (= (pin $x)
@@ -150,6 +153,6 @@
 !(add-skill send "To send a message to the user but keep yourself very brief." (content))
 !(add-skill websearch "Search the internet for content." (content))
 !(add-skill version "To get the Omega version number" ())
-!(add-skill nop "Perform no action." ())
+!(add-skill nop "Perform no action. Use this when there is no unfinished user request and no useful autonomous work to do." ())
 !(add-skill metta "Evaluate a MeTTa s-expression, since its a s-expression omit the ! in the beginning. Use (add-atom &persistent X) to add X to space, same for remove-atom." (sexpression))
 ; TODO add load-plugin/unload-plugin skills

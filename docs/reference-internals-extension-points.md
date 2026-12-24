@@ -17,7 +17,7 @@ Full walkthrough: [tutorial-03-writing-a-custom-tool.md](./tutorial-03-writing-a
 
 Each skill has its own directory. Omega ships core skills in `pluginWorkflowCoreSkillsDir` (default `plugins/workflow/core-skills`). Put custom skills in `pluginWorkflowCustomSkillsDir` (default `<memoryDirectory>/workflow/custom-skills`). A custom skill overrides a core skill with the same directory name.
 
-Each skill’s `description.txt` holds the one-line description the agent sees in the list of workflows, `SKILL.md` holds the skills in the [Agent Skills](https://agentskills.io/specification) format, and the optional `skill.metta` declares the tools of the skill with `(skill ...)` entries and defines them. The workflow plugin lists the skill when the agent starts or after `workflow-refresh-list`, and the agent loads it with `workflow-load-skills`. [plugins/workflow/README.md](../plugins/workflow/README.md) describes the files, and [research-workflow](../plugins/workflow/core-skills/research-workflow) is a complete example.
+Its `SKILL.md` is in the [Agent Skills](https://agentskills.io/specification) format: the `description` in its YAML frontmatter is what the agent sees in the list of workflows, and the Markdown after the frontmatter holds the instructions. The optional `skill.metta` declares the tools of the skill with `(skill ...)` entries and defines them. The workflow plugin lists the skill when the agent starts or after `workflow-refresh-list`, and the agent loads it with `workflow-load-skills`. A skill whose frontmatter has no `description`, or that is too big for the prompt, is neither listed nor loaded. [plugins/workflow/README.md](../plugins/workflow/README.md) describes the files, and [research-workflow](../plugins/workflow/core-skills/research-workflow) is a complete example.
 
 ## Add a channel
 
@@ -43,12 +43,14 @@ In `src/loop.metta`, the LLM call is:
 To add a provider:
 
 1. Implement a class derived from `providers.LLMProvider` with a `chat(self, request: LLMRequest) -> LLMResponse` method (see [reference-plugin-api.md](./reference-plugin-api.md#llm-provider-integration)).
-2. Register it with `providers.registerLLMProvider` in the plugin's `loadOmegaPlugin`, and list the plugin in `config/plugins.yaml`.
+2. Register it with `providers.registerLLMProvider` in the plugin's `loadOmegaPlugin`, and list the plugin in the YAML file specified by `customPluginsConfigPath`.
 3. Use the new provider name in the `configure provider ...` line or via command-line `provider=...`.
 
 ## Change the prompt
 
-The agent's identity and values are in `memory/prompt.txt`. The run-time prompt template that sandwiches it is in `getContext` in `src/loop.metta`. Edit carefully. The tool schemas tell the LLM how to call tools (see [reference-internals-tool-dispatch.md](./reference-internals-tool-dispatch.md)).
+The agent's identity and values are in `prompts/prompt.txt` (with optional provider/channel prompts in `prompts/prompt_*.txt`). The run-time prompt template that sandwiches it is in `getContext` in `src/loop.metta`. Edit carefully. The tool schemas tell the LLM how to call tools (see [reference-internals-tool-dispatch.md](./reference-internals-tool-dispatch.md)).
+
+In Docker, `/PeTTa/repos/Omega/prompts/` is baked into the image as `root:root` and read-only under Landlock. To iterate on prompts locally without rebuilding the image, bind-mount a local directory read-only: `-v /path/to/prompts:/PeTTa/repos/Omega/prompts:ro`.
 
 ## Change the embedding model
 

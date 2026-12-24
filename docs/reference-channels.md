@@ -2,6 +2,12 @@
 
 Channels are the I/O surface the agent uses to talk to the outside world. Adapters live in `channels/`; MeTTa-side dispatch lives in `src/channels.metta`.
 
+## Upgrading Docker installations from 0.1.24 or earlier
+
+After upgrading, you must manually re-bind each channel owner and re-authorize any previously bound groups. Docker stores these bindings in the `omega-state` volume and does not migrate existing records from `memory/.channel/`.
+
+Each owner must send `auth <secret>` again. For Telegram, send it in a private message to the bot, then send `/bind` in each group you want to re-authorize.
+
 ## The adapter contract
 
 Each adapter exposes:
@@ -53,12 +59,12 @@ Telegram adapter using Bot API long polling.
 - `start_telegram(chat_id, allowed_chat_ids, poll_timeout)` — validates saved authorization state and starts the poll loop.
 - With authentication enabled, the owner authenticates with `auth <secret>` in a private DM. That DM becomes the default destination for startup, heartbeat, and other proactive messages and is restored from persisted owner state after restart.
 - The owner uses `/bind` in a group to add its chat ID to the runtime and persisted allowed-group sets. `/unbind` removes the current group; `/unbind <group_id>` performs the same operation from the owner's DM. Targeted forms such as `/bind@BotName` and `/unbind@BotName` are supported.
-- `TG_ALLOWED_CHAT_IDS` supplies initial operator-configured chat IDs. Runtime `/bind` additions and `/unbind` removals are persisted in `memory/.channel/authenticated-group.json`; the YAML file itself is never rewritten.
+- `TG_ALLOWED_CHAT_IDS` supplies initial operator-configured chat IDs. Docker stores runtime group bindings and the channel owner in the `omega-state` volume. Standalone runs without `GATEWAY_URL` use `memory/.channel/`.
 - Each inbound message is delivered to the agent as `[chat_id] [message_id] message`. Dequeueing does not depend on the model producing or successfully delivering a reply, so a no-response turn cannot freeze later inbound messages.
 - Outbound replies use the same `[chat_id] [message_id] message` envelope. An empty target falls back to the owner DM, and an empty message ID sends without Telegram reply metadata. Legacy plain outbound text also uses the owner-DM fallback.
 - Explicit LLM-generated targets are accepted only for the owner DM or a currently authorized group. Group chat IDs may be negative.
 - Outbound messages are split into Telegram-safe chunks and retained with their destination and reply ID for retry after transient delivery failures.
-- When `commchannel=telegram`, startup registers the routing instructions from `memory/tg_prompt.txt` through `add-prompt-extension`. Other channels do not receive this prompt section.
+- When `commchannel=telegram`, startup registers the routing instructions from `prompts/prompt_Telegram.txt` through `add-prompt-extension`. Other channels do not receive this prompt section.
 
 ## `channels/slack.py`
 

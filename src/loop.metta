@@ -38,7 +38,7 @@
 
 (= (addTelegramPromptExtension)
    (if (== (commchannel) telegram)
-       (let $path (joinPath ((memoryDirectory) "tg_prompt.txt"))
+       (let $path (joinPath ((projectRootDirectory) "prompts" "prompt_Telegram.txt"))
             (if (exists-file $path)
                 (add-prompt-extension tg-prompt (read-file $path))
                 (progn (log WARN "loop" (TELEGRAM_PROMPT_NOT_FOUND: $path))
@@ -74,6 +74,9 @@
    (let $episodic (get-state &messages_all)
      (change-state! &messages_all (py-call (utils.listAppend $episodic $item)))))
 
+(= (noNewInputMessage)
+   "[NO NEW USER INPUT. CONTINUE ANY UNFINISHED USER REQUEST; OTHERWISE CONTINUE AUTONOMOUS WORK. DO NOT REPEAT THE PREVIOUS RESPONSE. ONLY USE send TO ANSWER AN UNFINISHED REQUEST, FOR GENUINELY NEW INFORMATION, OR WHEN USER INPUT IS NEEDED.]")
+
 (= (omega)
    (omega 1))
 (= (omega $k)
@@ -101,7 +104,7 @@
                              ($_ (if (and (> $k 1) $msgnew)
                                      (change-state! &loops (maxNewInputLoops)) _)))
                             (if (> (get-state &loops) 0)
-                                (let* (($lastmessage (if $msgnew $msg "[NO NEW USER INPUT. CONTINUE AUTONOMOUS WORK. DO NOT REPEAT THE PREVIOUS RESPONSE. ONLY USE send FOR GENUINELY NEW INFORMATION OR WHEN USER INPUT IS NEEDED.]"))
+                                (let* (($lastmessage (if $msgnew $msg (noNewInputMessage)))
                                        ($_ (change-state! &nextWakeAt (+ (get_time) (wakeupInterval))))
                                        ($_ (log INFO "loop" $lastmessage))
                                        ($system (llmRequestMessage role "system" content $prompt))
@@ -125,10 +128,15 @@
                                                                                           calls (llmResponseCalls $response)
                                                                                           content "[TOOL CALL]")))
                                                    (collapse
-                                                         (let ($callid $s) (superpose $resp)
+                                                         (let* ((($callid $raw) (superpose $resp))
+                                                                ($s (toolCallCommand $raw)))
                                                            (let $result
                                                              (if (HandleError (quote $s) $error) $error
-                                                               (let $rc (catch (let $R (collapse (eval $s)) (py-call (helper.normalize_string $R))))
+                                                               (let $rc (catch (let $R (collapse (eval $s))
+                                                                 (case $R
+                                                                   ((((Error $tool_error_cmd $tool_error_msg))
+                                                                     (Error $tool_error_cmd $tool_error_msg))
+                                                                    ($else (py-call (helper.normalize_string $R)))))))
                                                                  (if (HandleError $rc $error) $error (strings-concat ("SUCCESS, RETURN: " $rc)))))
                                                              (progn
                                                                ($_ (log INFO "loop" (COMMAND_RETURN: ((quote $s) $result))))

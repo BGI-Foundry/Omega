@@ -14,6 +14,8 @@ provider: Anthropic
 maxOutputToken: 6000
 # Reasoning-effort hint passed to the provider
 reasoningMode: medium
+# Forward reasoningMode as reasoning_effort for OpenAIAPI and ASICloud
+supportsReasoningEffort: false
 # How long idle before the next scheduled wake-up (seconds)
 wakeupInterval: 600
 # Send the Omega version to the communication channel on startup.
@@ -22,6 +24,8 @@ showStartupVersion: true
 # Path to the logger configuration file
 # See https://docs.python.org/3/library/logging.config.html#configuration-file-format
 logConfigPath: ""
+# Path to the YAML file containing custom plugins. An empty value disables custom plugins.
+customPluginsConfigPath: ""
 # Directory containing persistent memory files such as history.metta.
 memoryDirectory: "./repos/Omega/memory"
 
@@ -106,6 +110,9 @@ TG_POLL_TIMEOUT: 20
 WS_URL: ""
 # Optional bearer token sent as `Authorization: Bearer <token>`.
 WS_TOKEN: ""
+# Maximum inbound WebSocket message size in bytes, including the JSON envelope.
+# Use a positive integer. Missing or invalid values default to 524288 (512 KiB).
+ws_max_inbound_bytes: 524288
 
 # Mock channel
 # Enabled with commchannel: test
@@ -124,7 +131,7 @@ openaiapi_model: "qwen3.5:9b"
 # ASICloud
 # Enabled with provider: ASICloud
 # Default model
-asicloud_model: "minimax/minimax-m3"
+asicloud_model: "minimax/minimax-m3.1-flash"
 
 # Anthropic
 # Enabled with provider: Anthropic
@@ -163,14 +170,14 @@ asione_model: "asi1-ultra"
 # Path to the directory which contains core skills shipped with Omega.
 # Default value is <project_root>/plugins/workflow/core-skills. See
 # plugins/workflow/README.md for details.
-pluginWorkflowCoreSkillsDir: ./repos/Omega/plugins/workflow/core-skills
+# pluginWorkflowCoreSkillsDir: ./repos/Omega/plugins/workflow/core-skills
 # Path to the directory which contains custom skills. A custom skill
 # overrides the core skill with the same name. Default value is
 # <memoryDirectory>/workflow/custom-skills
-pluginWorkflowCustomSkillsDir: ./repos/Omega/memory/workflow/custom-skills
+# pluginWorkflowCustomSkillsDir: ./repos/Omega/memory/workflow/custom-skills
 # Path to the directory to keep workflow working files when workflow is active.
-# Default value is <memoryDirectory>/workflow/space
-pluginWorkflowMemoryDir: ./repos/Omega/memory/workflow/space
+# Must be beneath memoryDirectory without symbolic links. Default is <memoryDirectory>/workflow/space.
+# pluginWorkflowMemoryDir: ./repos/Omega/memory/workflow/space
 
 # OpenClaw
 openClawEnabled: disabled

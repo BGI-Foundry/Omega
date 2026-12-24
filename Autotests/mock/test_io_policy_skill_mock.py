@@ -15,6 +15,7 @@ JSON_POLICY_OUTPUT_PATH = "/tmp/policy_out.json"
 YAML_POLICY_INPUT_PATH = "/PeTTa/repos/Omega/profile/policy.yaml"
 EXPECTED_READ_ONLY = [
     "/PeTTa",
+    "/PeTTa/repos/Omega/prompts",
     "/bin",
     "/dev/urandom",
     "/etc",

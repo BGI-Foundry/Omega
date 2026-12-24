@@ -5,7 +5,6 @@ import hashlib
 import threading
 from pathlib import Path
 import openai
-from   lib_llm_ext import initLocalEmbedding, useLocalEmbedding
 from src.logger import get_logger
 from config import config_get_by_key
 from embedding_models import embedding_model
@@ -57,7 +56,9 @@ def _resolve_knowledge_dir():
 
 
 def _file_hash(filepath):
-    return hashlib.md5(open(filepath, "rb").read()).hexdigest()
+    # Keep the existing change-detection hashes so unchanged files skip re-indexing.
+    with open(filepath, "rb") as source:
+        return hashlib.md5(source.read(), usedforsecurity=False).hexdigest()
 
 
 def _decode_metta(s):
@@ -200,20 +201,23 @@ def cloud_embed_batch(texts):
     provider = str(config_get_by_key("embeddingprovider", "OpenAI"))
     model = embedding_model(provider, config_get_by_key("embeddingModel", ""))
     proxy_url = config_get_by_key("GATEWAY_URL")
+    client_kwargs = {}
     if proxy_url:
-        client = openai.OpenAI(base_url=f"{proxy_url.rstrip('/')}/{provider.lower()}/", api_key="unused")
-    else:
-        client = openai.OpenAI()
+        client_kwargs = {
+            "base_url": f"{proxy_url.rstrip('/')}/{provider.lower()}/",
+            "api_key": "unused"
+        }
     embeddings = []
-    try:
-        for start in range(0, len(texts), batch_size):
-            resp = client.embeddings.create(
-                model=model, input=texts[start:start + batch_size]
-            )
-            embeddings.extend(item.embedding for item in resp.data)
-    except Exception as e:
-        logger.error(f"Embedding request failed: provider={provider} model={model}: {e}")
-        raise RuntimeError(f"Embedding request failed: {e}") from e
+    with openai.OpenAI(**client_kwargs) as client:
+        try:
+            for start in range(0, len(texts), batch_size):
+                resp = client.embeddings.create(
+                    model=model, input=texts[start:start + batch_size]
+                )
+                embeddings.extend(item.embedding for item in resp.data)
+        except Exception as e:
+            logger.error(f"Embedding request failed: provider={provider} model={model}: {e}")
+            raise RuntimeError(f"Embedding request failed: {e}") from e
     return embeddings
 
 
@@ -224,6 +228,8 @@ def cloud_embed(text):
 
 def local_embed_batch(texts):
     """Embed a list of texts via lib_llm_ext local embeddings."""
+    from lib_llm_ext import initLocalEmbedding, useLocalEmbedding
+
     if isinstance(texts, str):
         texts = [texts]
 
@@ -236,6 +242,64 @@ def local_embed_batch(texts):
         useLocalEmbedding(text)
         for text in texts
     ]
+
+
+def get_current_embedding_profile():
+    """Return the current embedding provider and model."""
+    provider = str(config_get_by_key("embeddingprovider", "Local")).strip().casefold()
+    if provider == "local":
+        model = "intfloat/e5-large-v2"
+    else:
+        model = embedding_model(provider, config_get_by_key("embeddingModel", ""))
+    return {"provider": provider, "model": model}
+
+
+def get_existing_LTM_embedding_profile():
+    """Return the embedding provider and model stored in the existing LTM collection metadata"""
+    collection = _get_collection()
+    metadata = collection.metadata or {}
+    provider = metadata.get("omega_embedding_provider")
+    model = metadata.get("omega_embedding_model")
+    if not provider or not model:
+        return None
+    return {"provider": str(provider).casefold(), "model": model}
+
+
+def ensure_embedding_profile():
+    """Set the current profile on an empty collection with no dimension."""
+    collection = _get_collection()
+    # Chroma retains the dimension after the last record is deleted.
+    if collection.count() != 0 or collection.get_model().dimension is not None:
+        return
+    stored_metadata = collection.metadata or {}
+    profile = get_current_embedding_profile()
+    current_metadata = {
+        **stored_metadata,
+        "omega_embedding_provider": profile["provider"],
+        "omega_embedding_model": profile["model"],
+    }
+    if current_metadata != stored_metadata:
+        collection.modify(metadata=current_metadata)
+
+
+def check_embedding_profile():
+    """Ensure the embedding profile is set when possible and check compatibility."""
+    ensure_embedding_profile()
+    existing = get_existing_LTM_embedding_profile()
+    current = get_current_embedding_profile()
+
+    if existing is None:
+        logger.warning(
+            "Could not determine the memory embedding profile. "
+            "Make sure the configured provider and model match the original ones."
+        )
+    elif existing != current:
+        logger.warning(
+            "Memory embedding profile mismatch. "
+            f"Memory: provider={existing['provider']}, model={existing['model']}. "
+            f"Configured: provider={current['provider']}, model={current['model']}. "
+            "Memory operations may fail or return unreliable results."
+        )
 
 # --- Hash sentinel docs --------------------------------------------------
 
@@ -317,6 +381,7 @@ def _index_knowledge(embedding_selection):
     logger.info(f"Embedding type selected is {embedding_selection}")
 
     try:
+        check_embedding_profile()
         collection = _get_collection()
         knowledge_dir = _resolve_knowledge_dir()
 
@@ -349,7 +414,8 @@ def _index_knowledge(embedding_selection):
                 logger.warning(f"{filename}: could not delete old chunks, stale chunks may remain: {e}")
 
             # Chunk and embed
-            text = open(filepath, "r", encoding="utf-8").read()
+            with open(filepath, "r", encoding="utf-8") as source:
+                text = source.read()
             chunks = _chunk_markdown(text, filename)
             if not chunks:
                 continue

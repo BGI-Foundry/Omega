@@ -101,7 +101,7 @@ Request and response types for the LLM, the provider registry, and the conversio
 | `llmRequest(prompt, episodes, max_tokens, reasoning_mode, tools)` | Build a request from the system message, the other messages, and the tools. |
 | `llmResponseCalls`, `llmResponseIsEmpty`, `llmResponseIsError`, `llmResponseGetError` | Read a response. |
 | `llmToolCallGetName`, `llmToolCallGetId`, `llmToolCallGetArguments`, `llmToolCallIsError`, `llmToolCallGetError` | Read a tool call. |
-| `llmToolCallToSExpr(call)` | Write one call as `(<id> (<name> "arg" ...))`, or as an `Error` form if the call has an error. |
+| `llmToolCallToSExpr(call)` | Write one call as `("<id>" ("<name>" "arg" ...))`, or as an `Error` form if the call has an error. |
 | `llmResponseToSExpr(response)` | Write a response as a list of such pairs, or as `(Error () "<text>")` if the response has an error. |
 
 ## `src/utils.py`
@@ -114,7 +114,7 @@ Prolog helpers imported via `import_prolog_functions_from_file`.
 
 | Predicate | Purpose |
 |---|---|
-| `shell/2` | Run a shell command as `timeout -k 1s 5s sh -c <command>`, passing the command unchanged, and capture stdout and stderr together. Returns `timeout_error` if the command is still running after 5 seconds. |
+| `shell/2` | Run a shell command as `timeout -k 1s 5s sh -c <command>` and capture stdout and stderr together. Status 124, status 137, or signal termination of the monitored process returns `timeout_error`. Other nonzero exit codes return a tool error with the status and up to the last 2048 characters of output. |
 | `first_char/2` | Return the first character of a string. `src/skills.metta` imports it, and no code calls it. |
 
 ## `src/websearch.py`
