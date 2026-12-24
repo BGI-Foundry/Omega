@@ -408,3 +408,73 @@
 !(test (rejected-workflow "my-custom-skill") True)
 
 !(py-call (.cleanup (get-state &test-workspace)))
+
+;;========================== custom-skill-management & optional skill.metta =======================
+!(change-state! &test-skills-dir (joinPath ((projectRootDirectory) "plugins" "workflow" "core-skills")))
+!(change-state! &test-workspace (py-call (tempfile.TemporaryDirectory)))
+!(change-state! &test-custom-skills-dir (joinPath ((memoryDirectory) "workflow" "custom-skills")))
+!(test (py-call (fileio.prepare_workflow_directory (memoryDirectory) (pluginWorkflowMemoryDir))) True)
+!(test (py-call (fileio.prepare_custom_skills_directory (memoryDirectory) (pluginWorkflowCustomSkillsDir))) True)
+
+!(workflow-refresh-list)
+!(test (contains-text (workflows-available-text) "<skill><name>custom-skill-management</name><description>Create, edit and delete custom skills") True)
+
+!(collapse (workflow-load-skills custom-skill-management))
+!(test (get-state &workflow_active_name) custom-skill-management)
+!(test (custom-skill-list) ())
+
+;; Validation rejects legacy description.txt, bad names, and invalid SKILL.md frontmatter
+;; (including when SKILL.md is passed as an unquoted MeTTa Symbol).
+!(test (contains-text (custom-skill-write "note-keeper" "description.txt" "legacy") "WRITE-FAILED") True)
+!(test (contains-text (custom-skill-write "../escape" "SKILL.md" "---\nname: escape\ndescription: x\n---\n") "WRITE-FAILED") True)
+!(test (contains-text (custom-skill-write "note-keeper" "SKILL.md" "missing frontmatter") "WRITE-FAILED") True)
+!(test (contains-text (custom-skill-write "note-keeper" SKILL.md "missing frontmatter") "WRITE-FAILED") True)
+!(test (contains-text (custom-skill-write "note-keeper" "SKILL.md" "---\nname: wrong-name\ndescription: x\n---\nBody\n") "WRITE-FAILED") True)
+
+;; Create a custom skill without skill.metta and verify loading succeeds (optional skill.metta).
+!(test (contains-text
+         (custom-skill-write "plain-notes" "SKILL.md" "---\nname: plain-notes\ndescription: Plain instructions only.\n---\nPlain body\n")
+         "WRITE-VERIFIED")
+       True)
+!(test (custom-skill-list) (plain-notes))
+!(test (contains-text (custom-skill-read "plain-notes" "SKILL.md") "Plain body") True)
+!(test (let $res (collapse (custom-skill-read "plain-notes" "description.txt"))
+         (= (cons (cons Error (cons $_ $_)) ()) $res))
+       True)
+
+;; Create a custom skill with skill.metta using universal (workflow-skill-dir ...).
+!(test (contains-text
+         (custom-skill-write "note-keeper" "skill.metta"
+           "(skill note-keeper-dir \"Get working directory of the skill\" ())\n(= (note-keeper-dir) (workflow-skill-dir \"note-keeper\"))\n")
+         "WRITE-VERIFIED")
+       True)
+!(test (contains-text
+         (custom-skill-write "note-keeper" "SKILL.md"
+           "---\nname: note-keeper\ndescription: Keep notes in a working directory.\n---\nUse note-keeper-dir\n")
+         "WRITE-VERIFIED")
+       True)
+!(workflow-refresh-list)
+!(collapse (workflow-unload-skills))
+
+;; Load and unload the skill without skill.metta.
+!(collapse (workflow-load-skills plain-notes))
+!(test (get-state &workflow_active_name) plain-notes)
+!(test (contains-text (active-workflow-text) "Plain body") True)
+!(collapse (workflow-unload-skills))
+
+;; Load the skill with skill.metta and verify its working directory is created beneath pluginWorkflowMemoryDir.
+!(collapse (workflow-load-skills note-keeper))
+!(let $dir (note-keeper-dir)
+   (progn
+     (test (exists-directory $dir) True)
+     (test (contains-text $dir "note-keeper") True)))
+!(collapse (workflow-unload-skills))
+
+;; Delete created custom skills through custom-skill-management.
+!(collapse (workflow-load-skills custom-skill-management))
+!(test (contains-text (custom-skill-delete "plain-notes") "DELETE-VERIFIED") True)
+!(test (contains-text (custom-skill-delete "note-keeper") "DELETE-VERIFIED") True)
+!(test (custom-skill-list) ())
+!(collapse (workflow-unload-skills))
+
+!(py-call (.cleanup (get-state &test-workspace)))

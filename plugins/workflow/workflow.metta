@@ -55,6 +55,12 @@
 (= (valid-custom-skills-dir)
    (py-call (fileio.custom_skills_directory_safe (workflow-memory-root) (pluginWorkflowCustomSkillsDir))))
 
+;; Returns the symlink-safe working directory for a workflow skill beneath
+;; pluginWorkflowMemoryDir, creating it on demand, or empty when unavailable.
+(= (workflow-skill-dir $name)
+   (let $path (string_concat "" (py-call (fileio.prepare_workflow_skill_directory (workflow-memory-root) (pluginWorkflowMemoryDir) $name)))
+     (if (== $path "") (empty) $path)))
+
 ;; The configured root is trusted. Only direct directories and plain workflow
 ;; files beneath it are eligible for discovery and loading.
 (= (workflow-symlink $path)
@@ -118,8 +124,8 @@
                      (let $content (read-file $path)
                        (progn
                          (log INFO "workflow-plugin" (strings-concat ("Loading workflow skills for: " $name)))
-                         (add-prompt-extension workflow_active_skills (active-skills $content))
                          (add-workflow-skills $base $name)
+                         (add-prompt-extension workflow_active_skills (active-skills $content))
                          (change-state! &workflow_active_name $name)
                          (send (strings-concat ("Loaded workflow: " $name
                                                 ". Instructions active in context until completion."))))))))))))

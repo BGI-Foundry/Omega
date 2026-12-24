@@ -412,3 +412,97 @@ def test_custom_skills_directory_does_not_create_under_missing_or_broken_memory_
         assert fileio.custom_skills_directory_safe(memory, custom) is False
     assert not missing_memory.exists()
     assert not (tmp_path / "nonexistent-target").exists()
+
+
+@pytest.mark.parametrize("name", ["a", "0", "my-skill", "skill-2-v1", "a" * 64])
+def test_validate_skill_name_accepts_spec_names(name):
+    assert fileio.validate_skill_name(name) is True
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["", "My-Skill", "my_skill", "my.skill", "-skill", "skill-", "my--skill", "../evil", "a" * 65],
+)
+def test_validate_skill_name_rejects_invalid_names(name):
+    assert fileio.validate_skill_name(name) is False
+
+
+def test_prepare_workflow_skill_directory_creates_and_enforces_safety(tmp_path):
+    memory = tmp_path / "memory"
+    workflow = memory / "workflow" / "space"
+    workflow.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+
+    skill_dir = fileio.prepare_workflow_skill_directory(memory, workflow, "notes-helper")
+    assert skill_dir == str((workflow / "notes-helper").resolve())
+    assert (workflow / "notes-helper").is_dir()
+
+    assert fileio.prepare_workflow_skill_directory(memory, workflow, "../escape") == ""
+    (workflow / "linked-skill").symlink_to(outside, target_is_directory=True)
+    assert fileio.prepare_workflow_skill_directory(memory, workflow, "linked-skill") == ""
+
+
+def test_custom_skill_crud_and_symlink_hardening(tmp_path):
+    memory = tmp_path / "memory"
+    memory.mkdir()
+    custom = memory / "workflow" / "custom-skills"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    outside_file = outside / "secret.txt"
+    outside_file.write_text("keep-me", encoding="utf-8")
+
+    assert fileio.custom_skill_list(memory, custom) == []
+
+    write_md = fileio.custom_skill_write(memory, custom, "my-skill", "SKILL.md", "---\nname: my-skill\ndescription: Demo\n---\nBody\n")
+    assert write_md.startswith("WRITE-VERIFIED")
+    write_metta = fileio.custom_skill_write(memory, custom, "my-skill", "skill.metta", "(skill my-skill-run \"Run\" ())\n")
+    assert write_metta.startswith("WRITE-VERIFIED")
+
+    assert fileio.custom_skill_list(memory, custom) == ["my-skill"]
+    assert fileio.custom_skill_read(memory, custom, "my-skill", "SKILL.md") == [
+        "ok",
+        "---\nname: my-skill\ndescription: Demo\n---\nBody\n",
+    ]
+    assert fileio.custom_skill_read(memory, custom, "my-skill", "description.txt")[0] == "error"
+    assert fileio.custom_skill_write(memory, custom, "my-skill", "description.txt", "legacy").startswith("WRITE-FAILED")
+    assert fileio.custom_skill_write(memory, custom, "../escape", "SKILL.md", "x").startswith("WRITE-FAILED")
+    assert fileio.custom_skill_write(memory, custom, "Bad_Name", "SKILL.md", "x").startswith("WRITE-FAILED")
+
+    # Invalid UTF-8 (lone surrogate) must fail without leaving an empty skill directory.
+    assert fileio.custom_skill_write(memory, custom, "bad-utf8", "SKILL.md", chr(0xD800)).startswith("WRITE-FAILED")
+    assert not (custom / "bad-utf8").exists()
+
+    # Symlinked skill directory and symlinked files are rejected.
+    (custom / "linked-skill").symlink_to(outside, target_is_directory=True)
+    assert fileio.custom_skill_list(memory, custom) == ["my-skill"]
+    assert fileio.custom_skill_read(memory, custom, "linked-skill", "SKILL.md")[0] == "error"
+    assert fileio.custom_skill_write(memory, custom, "linked-skill", "SKILL.md", "x").startswith("WRITE-FAILED")
+    assert fileio.custom_skill_delete(memory, custom, "linked-skill").startswith("DELETE-FAILED")
+
+    linked_files_skill = custom / "linked-files"
+    linked_files_skill.mkdir()
+    (linked_files_skill / "SKILL.md").symlink_to(outside_file)
+    (linked_files_skill / "skill.metta").symlink_to(outside_file)
+    for fname in ("SKILL.md", "skill.metta"):
+        assert fileio.custom_skill_read(memory, custom, "linked-files", fname)[0] == "error"
+        assert fileio.custom_skill_write(memory, custom, "linked-files", fname, "overwrite").startswith("WRITE-FAILED")
+    assert outside_file.read_text(encoding="utf-8") == "keep-me"
+    assert fileio.custom_skill_delete(memory, custom, "linked-files").startswith("DELETE-VERIFIED")
+    assert outside_file.read_text(encoding="utf-8") == "keep-me"
+
+    # Deleting a skill with an inner symlink to an external directory unlinks the
+    # symlink itself and leaves the external target untouched.
+    (custom / "my-skill" / "ext-link").symlink_to(outside, target_is_directory=True)
+    deleted = fileio.custom_skill_delete(memory, custom, "my-skill")
+    assert deleted.startswith("DELETE-VERIFIED")
+    assert not (custom / "my-skill").exists()
+    assert outside_file.read_text(encoding="utf-8") == "keep-me"
+    assert fileio.custom_skill_delete(memory, custom, "my-skill").startswith("DELETE-FAILED")
+
+    # Symlinked custom-skills root is rejected for all operations.
+    linked_root = memory / "workflow" / "linked-custom"
+    linked_root.symlink_to(outside, target_is_directory=True)
+    assert fileio.custom_skill_list(memory, linked_root) == []
+    assert fileio.custom_skill_write(memory, linked_root, "x-skill", "SKILL.md", "body").startswith("WRITE-FAILED")
+    assert not (outside / "x-skill").exists()

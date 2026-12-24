@@ -22,13 +22,13 @@ Next are instructions and MeTTa functions that should be performed step by step
   file of a custom skill, the skill directory is created automatically
 - `(custom-skill-delete skill_name)` - delete a custom skill with all its files
 
-`file_name` is one of `SKILL.md`, `description.txt`, `skill.metta`.
+`file_name` is `SKILL.md` or `skill.metta`.
 Manage skill files only with the skills above, never with `write-file`,
 `delete-file` or `shell`.
 
 ## Skill files
-- `SKILL.md` (required) - skill instructions, see the template below
-- `description.txt` (required) - one line which tells when to load the skill
+- `SKILL.md` (required) - YAML frontmatter (`name` and `description`) plus
+  skill instructions, up to 500 lines total; see the template below
 - `skill.metta` (optional) - MeTTa functions the skill adds, only if the skill
   really needs its own functions or stores files
 
@@ -84,10 +84,11 @@ rules. If the user asks for such a name, propose a valid one instead.
 
 ### Step C4 - Write files
 - Compose the files using the templates below.
-- Write `description.txt`, then `skill.metta` if needed, then `SKILL.md` last:
-  `(custom-skill-write <skill-name>_in_quotes "description.txt" "content")`
-- Every call must return `WRITE-VERIFIED`. On failure report it to the user
-  and go to Finish.
+- Write `skill.metta` first if needed, then `SKILL.md` last:
+  `(custom-skill-write <skill-name>_in_quotes "SKILL.md" "content")`
+- Every call must return `WRITE-VERIFIED`. If `SKILL.md` fails validation
+  (frontmatter, `name`, `description` length or 500-line limit), fix it and
+  write again. On other failures report them to the user and go to Finish.
 
 ## Edit
 ### Step E1 - Choose the skill
@@ -97,7 +98,8 @@ rules. If the user asks for such a name, propose a valid one instead.
 ### Step E2 - Read the skill
 - Read the existing files:
   `(custom-skill-read <skill-name>_in_quotes "SKILL.md")`,
-  the same for `description.txt` and `skill.metta`. `skill.metta` may be absent.
+  and `(custom-skill-read <skill-name>_in_quotes "skill.metta")`.
+  `skill.metta` may be absent.
 
 ### Step E3 - Agree the changes with the user
 - Find out what to change if it is not clear yet.
@@ -108,8 +110,9 @@ rules. If the user asks for such a name, propose a valid one instead.
 ### Step E4 - Write changed files
 - Write every changed file in full, not only the changed part:
   `(custom-skill-write <skill-name>_in_quotes "SKILL.md" "full new content")`
-- Every call must return `WRITE-VERIFIED`. On failure report it to the user
-  and go to Finish.
+- Every call must return `WRITE-VERIFIED`. If `SKILL.md` fails validation
+  (frontmatter, `name`, `description` length or 500-line limit), fix it and
+  write again. On other failures report them to the user and go to Finish.
 
 ## Delete
 ### Step D1 - Choose the skill
@@ -128,18 +131,12 @@ rules. If the user asks for such a name, propose a valid one instead.
 ## Finish
 - If any skill was written or deleted, call `(workflow-refresh-list)`. It is
   MANDATORY, otherwise the changes are not available until restart.
-- Call `(workflow-unload-skills)`
 - Send the user a short report: what was done and with which skill. For a
   created or edited skill tell when it is used, or that the user can ask to
   load it by name.
+- Call `(workflow-unload-skills)`
 
 ## Templates
-### description.txt
-One line: when to load the skill and the command to load it.
-```
-When user asks to <when to use>, load <skill-name> instructions: (workflow-load-skills "<skill-name>")
-```
-
 ### SKILL.md
 ```
 ---
@@ -153,6 +150,10 @@ Next are instructions and MeTTa functions that should be performed step by step
 ## Step N - Complete
 - Call `(workflow-unload-skills)`
 ```
+- The YAML frontmatter between `---` lines is required: `name` must match the
+  skill directory name, and `description` (up to 1024 characters) is what Omega
+  sees in `<available_skills>` to decide when to load the skill.
+- Keep `SKILL.md` at or below 500 lines; move long details into separate files.
 - Steps are concrete, skills and functions are referenced by exact names.
 - The workflow stays loaded across loop iterations and user messages until it
   is unloaded. A step which needs the user's reply ends with
@@ -169,13 +170,12 @@ Next are instructions and MeTTa functions that should be performed step by step
    <implementation>)
 ```
 A skill which stores files also gets the working directory skill exactly as
-below, the directory is created on call:
+below, the directory is created safely on call:
 ```metta
 (skill <skill-name>-dir "Get working directory of the skill" ())
 
 (= (<skill-name>-dir)
-   (let $dir (joinPath ((pluginWorkflowMemoryDir) "<skill-name>"))
-     (let $rc (make-directory-path $dir) $dir)))
+   (workflow-skill-dir "<skill-name>"))
 ```
 - Every function used as a skill is declared with `(skill ...)` and
   implemented with `(= ...)`. A skill without arguments is declared with `()`.

@@ -37,6 +37,7 @@ DEMO_MESSAGE = "This is a test workflow demonstration"
 
 # Start of each workflow's entry in the list, taken from its SKILL.md frontmatter
 WORKFLOW_ENTRIES = (
+    "<skill><name>custom-skill-management</name><description>Create, edit and delete custom skills",
     "<skill><name>test-workflow</name><description>Demonstrates the workflow plugin",
     "<skill><name>research-workflow</name><description>End-to-end research workflow.",
 )

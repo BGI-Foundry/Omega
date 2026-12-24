@@ -101,3 +101,70 @@ def test_read_catalog_rejects_symlinked_custom_root(tmp_path):
     assert [(e.name, e.description) for e in entries] == [
         ("core-skill", "Built-in skill"),
     ]
+
+
+def test_validate_skill_text_enforces_frontmatter_name_and_limits():
+    valid = "---\nname: my-skill\ndescription: Does something useful.\n---\nBody\n"
+    assert skill_catalog.validate_skill_text(valid, "my-skill") == ""
+    assert skill_catalog.validate_skill_text("\ufeff" + valid, "my-skill") == ""
+
+    assert "frontmatter" in skill_catalog.validate_skill_text("no frontmatter\n", "my-skill")
+    assert "no description" in skill_catalog.validate_skill_text("---\nname: my-skill\n---\nBody\n", "my-skill")
+    assert "no name" in skill_catalog.validate_skill_text("---\ndescription: Demo\n---\nBody\n", "my-skill")
+    assert "must match" in skill_catalog.validate_skill_text(
+        "---\nname: other-skill\ndescription: Demo\n---\nBody\n",
+        "my-skill",
+    )
+    assert "1024" in skill_catalog.validate_skill_text(
+        f"---\nname: my-skill\ndescription: {'a' * 1025}\n---\nBody\n",
+        "my-skill",
+    )
+    assert "500" in skill_catalog.validate_skill_text(
+        valid + ("line\n" * 500),
+        "my-skill",
+    )
+    # Trailing newline in name must be rejected (fullmatch, not match + $).
+    assert "lowercase" in skill_catalog.validate_skill_text(
+        '---\nname: "my-skill\\n"\ndescription: Demo\n---\nBody\n',
+        "my-skill\n",
+    )
+    # Unquoted YAML 1.1 numeric/boolean scalars produce a clear quoting hint instead of "no name".
+    for unquoted, skill_name in (("0", "0"), ("123", "123"), ("no", "no")):
+        err = skill_catalog.validate_skill_text(
+            f"---\nname: {unquoted}\ndescription: Demo\n---\nBody\n",
+            skill_name,
+        )
+        assert "quoted string" in err
+        assert f'name: "{skill_name}"' in err
+        assert skill_catalog.validate_skill_text(
+            f'---\nname: "{skill_name}"\ndescription: Demo\n---\nBody\n',
+            skill_name,
+        ) == ""
+
+
+def test_write_custom_skill_validates_before_writing(tmp_path):
+    memory = tmp_path / "memory"
+    memory.mkdir()
+    custom = memory / "workflow" / "custom-skills"
+
+    bad = skill_catalog.write_custom_skill(memory, custom, "my-skill", "SKILL.md", "no frontmatter")
+    assert bad.startswith("WRITE-FAILED")
+    assert not (custom / "my-skill").exists()
+
+    bad_file = skill_catalog.write_custom_skill(memory, custom, "my-skill", "description.txt", "legacy")
+    assert bad_file.startswith("WRITE-FAILED")
+    assert "invalid file name" in bad_file
+
+    bad_name = skill_catalog.write_custom_skill(memory, custom, "Bad_Name", "SKILL.md", "body")
+    assert bad_name.startswith("WRITE-FAILED")
+    assert "invalid skill name" in bad_name
+
+    good = skill_catalog.write_custom_skill(
+        memory,
+        custom,
+        "my-skill",
+        "SKILL.md",
+        "---\nname: my-skill\ndescription: Demo skill\n---\nBody\n",
+    )
+    assert good.startswith("WRITE-VERIFIED")
+    assert (custom / "my-skill" / "SKILL.md").is_file()

@@ -35,7 +35,14 @@ from typing import Optional, Union
 
 import yaml
 
-from fileio import validate_file_or_folder_name
+from fileio import (
+    CUSTOM_SKILL_FILES,
+    MAX_SKILL_NAME_LENGTH,
+    SKILL_NAME_RE,
+    custom_skill_write,
+    validate_file_or_folder_name,
+    validate_skill_name,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -44,10 +51,10 @@ SKILL_FILE = "SKILL.md"
 TOOLS_FILE = "skill.metta"
 LEGACY_DESCRIPTION_FILE = "description.txt"
 
-MAX_NAME_LENGTH = 64
+MAX_NAME_LENGTH = MAX_SKILL_NAME_LENGTH
 MAX_DESCRIPTION_LENGTH = 1024
 MAX_SKILL_LINES = 500
-VALID_NAME = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+VALID_NAME = SKILL_NAME_RE
 
 # A top-level `key: value` line whose value is not quoted and is not a block
 # scalar. Used to quote values that contain ": ", which plain YAML rejects.
@@ -149,9 +156,81 @@ def _warn_about_name(path: str, directory: str, name) -> None:
                        f" the workflow is listed as '{directory}'")
     if len(name) > MAX_NAME_LENGTH:
         logger.warning(f"Workflow {path}: name is longer than {MAX_NAME_LENGTH} characters")
-    if not VALID_NAME.match(name):
+    if not VALID_NAME.fullmatch(name):
         logger.warning(f"Workflow {path}: name may only contain lowercase letters, digits"
                        f" and single hyphens between them")
+
+
+def _validate_entry(
+    path: str,
+    directory: str,
+    text: str,
+    *,
+    strict_name: bool = False,
+) -> Union[CatalogEntry, Rejected]:
+    line_count = len(text.splitlines())
+    if line_count > MAX_SKILL_LINES:
+        return Rejected(path, f"the file has {line_count} lines, more than the limit of {MAX_SKILL_LINES};"
+                              f" move details into separate files")
+    frontmatter = _split_frontmatter(text)
+    if frontmatter is None:
+        reason = "the file does not start with YAML frontmatter between '---' lines"
+        return Rejected(path, reason) if strict_name else _no_description(path, reason)
+    fields = _parse_frontmatter(frontmatter)
+    if isinstance(fields, str):
+        return Rejected(path, fields)
+
+    description = fields.get("description")
+    if not isinstance(description, str) or not description.strip():
+        reason = "the frontmatter has no description"
+        return Rejected(path, reason) if strict_name else _no_description(path, reason)
+    description = description.strip()
+    if len(description) > MAX_DESCRIPTION_LENGTH:
+        return Rejected(path, f"the description has {len(description)} characters,"
+                              f" more than the limit of {MAX_DESCRIPTION_LENGTH}")
+
+    name = fields.get("name")
+    if strict_name:
+        if name is None:
+            return Rejected(path, "the frontmatter has no name")
+        if not isinstance(name, str):
+            return Rejected(
+                path,
+                f'frontmatter name must be a quoted string (YAML parsed it as {type(name).__name__}); '
+                f'quote it as name: "{directory}"',
+            )
+        if not name.strip():
+            return Rejected(path, "the frontmatter has no name")
+        if name != directory:
+            return Rejected(path, f"frontmatter name '{name}' must match skill name '{directory}'")
+        if not validate_skill_name(name):
+            return Rejected(path, "name must be 1-64 lowercase letters, digits and single hyphens")
+    else:
+        _warn_about_name(path, directory, name)
+    return CatalogEntry(directory, description)
+
+
+def validate_skill_text(text: str, skill_name: str) -> str:
+    """Return why SKILL.md text for skill_name is invalid, or an empty string when valid."""
+    skill_name = str(skill_name)
+    text = str(text)
+    if text.startswith("\ufeff"):
+        text = text[1:]
+    result = _validate_entry(f"{skill_name}/{SKILL_FILE}", skill_name, text, strict_name=True)
+    if isinstance(result, Rejected):
+        return result.reason
+    return ""
+
+
+def write_custom_skill(memory_dir, custom_dir, skill_name, filename, content) -> str:
+    """Validate SKILL.md frontmatter when writing SKILL.md, then write through fileio."""
+    skill_name = str(skill_name)
+    filename = str(filename)
+    if filename in CUSTOM_SKILL_FILES and validate_skill_name(skill_name) and filename == SKILL_FILE:
+        problem = validate_skill_text(content, skill_name)
+        if problem:
+            return f"WRITE-FAILED file={skill_name}/{filename}: {problem}"
+    return custom_skill_write(memory_dir, custom_dir, skill_name, filename, content)
 
 
 def read_entry(skill_dir: str) -> Union[CatalogEntry, Rejected]:
@@ -171,28 +250,8 @@ def read_entry(skill_dir: str) -> Union[CatalogEntry, Rejected]:
     except OSError as e:
         return Rejected(path, f"cannot read the file ({e.strerror or e})")
 
-    line_count = len(text.splitlines())
-    if line_count > MAX_SKILL_LINES:
-        return Rejected(path, f"the file has {line_count} lines, more than the limit of {MAX_SKILL_LINES};"
-                              f" move details into separate files")
-    frontmatter = _split_frontmatter(text)
-    if frontmatter is None:
-        return _no_description(path, "the file does not start with YAML frontmatter between '---' lines")
-    fields = _parse_frontmatter(frontmatter)
-    if isinstance(fields, str):
-        return Rejected(path, fields)
-
-    description = fields.get("description")
-    if not isinstance(description, str) or not description.strip():
-        return _no_description(path, "the frontmatter has no description")
-    description = description.strip()
-    if len(description) > MAX_DESCRIPTION_LENGTH:
-        return Rejected(path, f"the description has {len(description)} characters,"
-                              f" more than the limit of {MAX_DESCRIPTION_LENGTH}")
-
     directory = os.path.basename(os.path.normpath(skill_dir))
-    _warn_about_name(path, directory, fields.get("name"))
-    return CatalogEntry(directory, description)
+    return _validate_entry(path, directory, text)
 
 
 def read_catalog(base_dir: str, custom_dir: Optional[str] = None) -> list[CatalogEntry]:
