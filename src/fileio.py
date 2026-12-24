@@ -24,6 +24,9 @@ logger = get_logger(__name__)
 
 SNIPPET_BYTES = 80
 HASH_MAX_BYTES = 2_000_000
+CUSTOM_SKILL_FILES = ("SKILL.md", "skill.metta")
+MAX_SKILL_NAME_LENGTH = 64
+SKILL_NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
 
 def make_dirs(path) -> bool:
@@ -42,6 +45,12 @@ def validate_file_or_folder_name(name) -> bool:
     """Accept one ASCII path segment with a leading letter or digit."""
     name = str(name)
     return bool(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}", name)) and ".." not in name
+
+
+def validate_skill_name(name) -> bool:
+    """Accept Agent Skills names: 1-64 lowercase ASCII letters, digits, and single hyphens."""
+    name = str(name)
+    return 1 <= len(name) <= MAX_SKILL_NAME_LENGTH and bool(SKILL_NAME_RE.fullmatch(name))
 
 
 def safe_subpath(base_dir, folder, *children) -> str:
@@ -92,23 +101,33 @@ def _open_dirs(stack, parent_fd, parts, create=False):
     return parent_fd
 
 
+def _relative_to_memory(memory_dir, target_dir):
+    if not str(memory_dir) or not str(target_dir):
+        return None
+    memory_path = Path(os.path.abspath(os.path.expanduser(str(memory_dir))))
+    target_path = Path(os.path.abspath(os.path.expanduser(str(target_dir))))
+    base = Path(os.path.realpath(memory_path, strict=True))
+    if target_path.is_relative_to(memory_path):
+        parts = target_path.relative_to(memory_path).parts
+    else:
+        # Paths can share a spelling such as /var even when the trusted root
+        # itself is an alias. Resolve only ancestors shared with that root.
+        shared = Path(os.path.commonpath((memory_path, target_path)))
+        resolved = Path(os.path.realpath(shared, strict=True)) / target_path.relative_to(shared)
+        if not resolved.is_relative_to(base):
+            return None
+        parts = resolved.relative_to(base).parts
+    return base, parts
+
+
 @contextmanager
 def _workflow_directory(memory_dir, workflow_dir, *, create=False):
     if not str(memory_dir) or not str(workflow_dir):
         raise ValueError("empty memory or workflow directory")
-    memory_path = Path(os.path.abspath(str(memory_dir)))
-    workflow_path = Path(os.path.abspath(str(workflow_dir)))
-    base = Path(os.path.realpath(memory_path, strict=True))
-    if workflow_path.is_relative_to(memory_path):
-        parts = workflow_path.relative_to(memory_path).parts
-    else:
-        # Paths can share a spelling such as /var even when the trusted root
-        # itself is an alias. Resolve only ancestors shared with that root.
-        shared = Path(os.path.commonpath((memory_path, workflow_path)))
-        workflow_path = Path(os.path.realpath(shared, strict=True)) / workflow_path.relative_to(shared)
-        parts = workflow_path.relative_to(base).parts
-    if not parts:
+    relative = _relative_to_memory(memory_dir, workflow_dir)
+    if relative is None or not relative[1]:
         raise ValueError("workflow directory must be below the memory directory")
+    base, parts = relative
 
     with ExitStack() as stack:
         base_fd = os.open(base, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -126,14 +145,77 @@ def prepare_workflow_directory(memory_dir, workflow_dir) -> bool:
         return False
 
 
-def research_directory(memory_dir, workflow_dir) -> str:
+@contextmanager
+def _open_custom_skills_directory(memory_dir, custom_dir, *, create: bool = False):
+    if not str(custom_dir):
+        raise ValueError("empty custom skills directory")
+    custom_path = Path(os.path.abspath(os.path.expanduser(str(custom_dir))))
+    if str(memory_dir):
+        memory_path = Path(os.path.abspath(os.path.expanduser(str(memory_dir))))
+        lexically_inside = custom_path.is_relative_to(memory_path)
+        try:
+            relative = _relative_to_memory(memory_path, custom_path)
+        except (OSError, ValueError):
+            if lexically_inside:
+                raise
+            relative = None
+        if relative is not None:
+            base, parts = relative
+            if not parts:
+                raise ValueError("custom skills directory must be below memory directory")
+            with ExitStack() as stack:
+                base_fd = os.open(base, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                stack.callback(os.close, base_fd)
+                yield os.path.join(base, *parts), _open_dirs(stack, base_fd, parts, create)
+            return
+
+    if os.path.islink(custom_path):
+        raise ValueError("custom skills directory is a symbolic link")
+    if create:
+        os.makedirs(custom_path, exist_ok=True)
+    fd = os.open(custom_path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        yield str(custom_path), fd
+    finally:
+        os.close(fd)
+
+
+def _check_custom_skills_directory(memory_dir, custom_dir, *, create: bool) -> bool:
+    try:
+        with _open_custom_skills_directory(memory_dir, custom_dir, create=create):
+            return True
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError) as exc:
+        logger.error(f"[FILE_IO] custom skills directory unavailable path={custom_dir} err={exc}")
+        return False
+
+
+def prepare_custom_skills_directory(memory_dir, custom_dir) -> bool:
+    return _check_custom_skills_directory(memory_dir, custom_dir, create=True)
+
+
+def custom_skills_directory_safe(memory_dir, custom_dir) -> bool:
+    return _check_custom_skills_directory(memory_dir, custom_dir, create=False)
+
+
+def workflow_skill_directory(memory_dir, workflow_dir, skill_name, *, create: bool = False) -> str:
+    """Return a symlink-safe working directory for a workflow skill beneath pluginWorkflowMemoryDir."""
     try:
         with _workflow_directory(memory_dir, workflow_dir) as (base, fd), ExitStack() as stack:
-            path, parts = _relative_target(base, "research")
-            _open_dirs(stack, fd, parts)
+            path, parts = _relative_target(base, skill_name)
+            _open_dirs(stack, fd, parts, create=create)
             return path
     except (OSError, ValueError):
         return ""
+
+
+def prepare_workflow_skill_directory(memory_dir, workflow_dir, skill_name) -> str:
+    return workflow_skill_directory(memory_dir, workflow_dir, skill_name, create=True)
+
+
+def research_directory(memory_dir, workflow_dir) -> str:
+    return workflow_skill_directory(memory_dir, workflow_dir, "research", create=False)
 
 
 @contextmanager
@@ -193,8 +275,8 @@ def _copy_access_acl(source_fd, target_fd):
             os.setxattr(target_fd, attribute, acl)
 
 
-def _replace_research_file(parent_fd, name, data, existing):
-    temporary = f".research-{secrets.token_hex(16)}.tmp"
+def _replace_regular_file(parent_fd, name, data, existing):
+    temporary = f".omega-{secrets.token_hex(16)}.tmp"
     flags = os.O_RDWR | os.O_CREAT | os.O_EXCL
     fd = os.open(temporary, flags, 0o600 if existing else 0o666, dir_fd=parent_fd)
     try:
@@ -227,12 +309,12 @@ def _overwrite_open_file(fd, source):
         stream.flush()
 
 
-def _update_existing_research_file(existing, parent_fd, name, data):
+def _update_existing_regular_file(existing, parent_fd, name, data):
     fd = existing.fileno()
     metadata = os.fstat(fd)
     current = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
     if metadata.st_nlink != 1 or not os.path.samestat(metadata, current):
-        raise OSError(errno.EBUSY, "Cannot update a replaced or multiply linked research file")
+        raise OSError(errno.EBUSY, "Cannot update a replaced or multiply linked file")
 
     with tempfile.TemporaryFile() as backup:
         existing.seek(0)
@@ -248,13 +330,13 @@ def _update_existing_research_file(existing, parent_fd, name, data):
                 _overwrite_open_file(fd, backup)
                 os.fsync(fd)
             except OSError:
-                logger.exception("[FILE_IO] failed to restore research file %s", name)
+                logger.exception("[FILE_IO] failed to restore file %s", name)
             raise
 
 
-def _write_research_file(project_path, project_fd, filename, content):
+def _write_regular_file(path, parent_fd, name, content):
     data = str(content).encode("utf-8")
-    with _research_target(project_path, project_fd, filename) as (path, parent_fd, name), ExitStack() as stack:
+    with ExitStack() as stack:
         try:
             existing = stack.enter_context(_regular_file(parent_fd, name, os.O_RDWR))
         except FileNotFoundError:
@@ -264,15 +346,27 @@ def _write_research_file(project_path, project_fd, filename, content):
             fcntl.flock(fd, fcntl.LOCK_EX)
             current = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
             if not os.path.samestat(os.fstat(fd), current):
-                raise OSError(errno.EBUSY, "Research file was replaced during the write")
+                raise OSError(errno.EBUSY, "File was replaced during the write")
         try:
-            readback = _replace_research_file(parent_fd, name, data, existing)
+            readback = _replace_regular_file(parent_fd, name, data, existing)
         except PermissionError:
             if existing is None:
                 raise
             # Keeping the inode preserves permissions when replacement cannot.
-            readback = _update_existing_research_file(existing, parent_fd, name, data)
+            readback = _update_existing_regular_file(existing, parent_fd, name, data)
         return _verified_result("WRITE", path, readback)
+
+
+def _read_regular_file(parent_fd, name) -> str:
+    with _regular_file(parent_fd, name, os.O_RDONLY) as stream:
+        # Wait for an in-place update or its rollback before reading.
+        fcntl.flock(stream.fileno(), fcntl.LOCK_SH)
+        return stream.read().decode("utf-8")
+
+
+def _write_research_file(project_path, project_fd, filename, content):
+    with _research_target(project_path, project_fd, filename) as (path, parent_fd, name):
+        return _write_regular_file(path, parent_fd, name, content)
 
 
 def write_research_file(memory_dir, workflow_dir, project, filename, content):
@@ -307,10 +401,7 @@ def read_research_instructions(memory_dir, workflow_dir, project, filename):
             raise ValueError("invalid filename")
         with _research_project(memory_dir, workflow_dir, project) as (path, fd):
             with _research_target(path, fd, filename) as (_, parent_fd, name):
-                with _regular_file(parent_fd, name, os.O_RDONLY) as stream:
-                    # Wait for an in-place update or its rollback before loading the plan.
-                    fcntl.flock(stream.fileno(), fcntl.LOCK_SH)
-                    return ["ok", stream.read().decode("utf-8")]
+                return ["ok", _read_regular_file(parent_fd, name)]
     except FileNotFoundError:
         return ["error", f"ERROR: file not found: {project}/{filename}"]
     except UnicodeDecodeError:
@@ -319,6 +410,108 @@ def read_research_instructions(memory_dir, workflow_dir, project, filename):
         return ["error", f"ERROR: path traversal rejected for {project}/{filename}"]
     except OSError as exc:
         return ["error", f"ERROR: could not read {project}/{filename}: {exc}"]
+
+
+def _rmtree_fd(parent_fd, name):
+    dir_fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
+    try:
+        for entry in os.listdir(dir_fd):
+            st = os.stat(entry, dir_fd=dir_fd, follow_symlinks=False)
+            if stat.S_ISDIR(st.st_mode):
+                _rmtree_fd(dir_fd, entry)
+            else:
+                os.unlink(entry, dir_fd=dir_fd)
+    finally:
+        os.close(dir_fd)
+    os.rmdir(name, dir_fd=parent_fd)
+
+
+def custom_skill_list(memory_dir, custom_dir) -> list[str]:
+    """List valid non-symlink custom skill directory names under custom_dir."""
+    try:
+        with _open_custom_skills_directory(memory_dir, custom_dir, create=False) as (_, custom_fd):
+            names = []
+            for entry in sorted(os.listdir(custom_fd)):
+                if not validate_file_or_folder_name(entry):
+                    continue
+                try:
+                    st = os.stat(entry, dir_fd=custom_fd, follow_symlinks=False)
+                except OSError:
+                    continue
+                if stat.S_ISDIR(st.st_mode):
+                    names.append(entry)
+            return names
+    except (OSError, ValueError):
+        return []
+
+
+def custom_skill_read(memory_dir, custom_dir, skill_name, filename):
+    """Read SKILL.md or skill.metta from a custom skill without following symlinks."""
+    skill_name = str(skill_name)
+    filename = str(filename)
+    if filename not in CUSTOM_SKILL_FILES:
+        return ["error", f"ERROR: invalid file name: {filename}. Allowed: {', '.join(CUSTOM_SKILL_FILES)}"]
+    if not validate_file_or_folder_name(skill_name):
+        return ["error", f"ERROR: invalid skill name: {skill_name}"]
+    try:
+        with _open_custom_skills_directory(memory_dir, custom_dir, create=False) as (_, custom_fd), ExitStack() as stack:
+            skill_fd = _open_dirs(stack, custom_fd, (skill_name,), create=False)
+            return ["ok", _read_regular_file(skill_fd, filename)]
+    except FileNotFoundError:
+        return ["error", f"ERROR: file not found: {skill_name}/{filename}"]
+    except UnicodeDecodeError:
+        return ["error", f"ERROR: file must be UTF-8: {skill_name}/{filename}"]
+    except (OSError, ValueError) as exc:
+        return ["error", f"ERROR: could not read {skill_name}/{filename}: {exc}"]
+
+
+def custom_skill_write(memory_dir, custom_dir, skill_name, filename, content) -> str:
+    """Create or overwrite SKILL.md or skill.metta for a custom skill without following symlinks."""
+    skill_name = str(skill_name)
+    filename = str(filename)
+    if filename not in CUSTOM_SKILL_FILES:
+        return f"WRITE-FAILED file={skill_name}/{filename}: invalid file name. Allowed: {', '.join(CUSTOM_SKILL_FILES)}"
+    if not validate_skill_name(skill_name):
+        return (
+            f"WRITE-FAILED file={skill_name}/{filename}: invalid skill name. "
+            "Use 1-64 lowercase ASCII letters, digits, and single hyphens"
+        )
+    try:
+        # Validate UTF-8 encoding before creating directories so invalid content leaves no empty folder.
+        str(content).encode("utf-8")
+        with _open_custom_skills_directory(memory_dir, custom_dir, create=True) as (custom_path, custom_fd), ExitStack() as stack:
+            skill_fd = _open_dirs(stack, custom_fd, (skill_name,), create=True)
+            file_path = os.path.join(custom_path, skill_name, filename)
+            return _write_regular_file(file_path, skill_fd, filename, content)
+    except (OSError, UnicodeEncodeError, ValueError) as exc:
+        return f"WRITE-FAILED file={skill_name}/{filename}: {exc}"
+
+
+def custom_skill_delete(memory_dir, custom_dir, skill_name) -> str:
+    """Delete a custom skill directory and its contents without following symlinks."""
+    skill_name = str(skill_name)
+    if not validate_file_or_folder_name(skill_name):
+        return f"DELETE-FAILED file={skill_name}: invalid skill name"
+    try:
+        with _open_custom_skills_directory(memory_dir, custom_dir, create=False) as (custom_path, custom_fd):
+            target = os.path.join(custom_path, skill_name)
+            try:
+                st = os.stat(skill_name, dir_fd=custom_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                return f"DELETE-FAILED file={skill_name}: custom skill not found"
+            if not stat.S_ISDIR(st.st_mode):
+                return f"DELETE-FAILED file={target}: path is not a directory"
+            _rmtree_fd(custom_fd, skill_name)
+            try:
+                os.stat(skill_name, dir_fd=custom_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                logger.info(f"[FILE_IO] delete ok dir={target}")
+                return f"DELETE-VERIFIED file={target}"
+            return f"DELETE-FAILED file={target}: directory still exists after removal"
+    except FileNotFoundError:
+        return f"DELETE-FAILED file={skill_name}: custom skill not found"
+    except (OSError, ValueError) as exc:
+        return f"DELETE-FAILED file={skill_name}: {exc}"
 
 
 def _snippet(raw):

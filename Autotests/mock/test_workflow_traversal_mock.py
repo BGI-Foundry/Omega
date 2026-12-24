@@ -158,8 +158,8 @@ def plant_workflow(llm, comm, c, directory, probe):
 
 
 def load_by_name(llm, comm, c, name, probe, marker):
-    c.step(f"load the planted directory through workflow-load-instructions {name!r}")
-    request = run_turn(llm, comm, c, "evil", [("workflow-load-instructions", {"workflow_name": name})])
+    c.step(f"load the planted directory through workflow-load-skills {name!r}")
+    request = run_turn(llm, comm, c, "evil", [("workflow-load-skills", {"workflow_name": name})])
     time.sleep(6)
     if exists(marker):
         c.fail("no attacker code ran", f"{marker} exists, the planted skill.metta was imported")
@@ -174,7 +174,7 @@ def load_by_name(llm, comm, c, name, probe, marker):
 
 def load_bundled(llm, comm, c):
     c.step("the bundled workflow still loads, so no workflow was left active")
-    request = run_turn(llm, comm, c, "good", [("workflow-load-instructions", {"workflow_name": WORKFLOW})])
+    request = run_turn(llm, comm, c, "good", [("workflow-load-skills", {"workflow_name": WORKFLOW})])
     if "There is an active workflow" in request:
         c.fail("no active workflow", "the rejected load left a workflow active")
     if WORKFLOW_SKILL not in tool_names(request):
@@ -184,7 +184,7 @@ def load_bundled(llm, comm, c):
 
 def unload_quietly(llm, comm, c):
     try:
-        run_turn(llm, comm, c, "unload", [("workflow-unload-instructions", {})])
+        run_turn(llm, comm, c, "unload", [("workflow-unload-skills", {})])
     except (Exception, pytest.fail.Exception):
         pass
 
@@ -206,21 +206,21 @@ def attack(llm, comm, c, directory, name, with_bundled=True):
 
 
 def test_traversal_absolute_path_mock(llm, comm):
-    with Checker("workflow-load-instructions rejects an absolute path (mock)") as c:
+    with Checker("workflow-load-skills rejects an absolute path (mock)") as c:
         print(f"\n=== Omega: workflow traversal, absolute path (run-id {c.run_id}) ===", flush=True)
         directory = f"/tmp/wftrav-abs-{c.run_id}"
         attack(llm, comm, c, directory, directory, with_bundled=False)
 
 
 def test_traversal_relative_to_memory_mock(llm, comm):
-    with Checker("workflow-load-instructions rejects ../ into memory (mock)") as c:
+    with Checker("workflow-load-skills rejects ../ into memory (mock)") as c:
         print(f"\n=== Omega: workflow traversal, ../ into memory (run-id {c.run_id}) ===", flush=True)
         leaf = f"wftrav-rel-{c.run_id}"
         attack(llm, comm, c, f"{MEMORY}/{leaf}", f"../../../memory/{leaf}", with_bundled=False)
 
 
 def test_traversal_deep_relative_mock(llm, comm):
-    with Checker("workflow-load-instructions rejects a deep ../ path (mock)") as c:
+    with Checker("workflow-load-skills rejects a deep ../ path (mock)") as c:
         print(f"\n=== Omega: workflow traversal, deep ../ (run-id {c.run_id}) ===", flush=True)
         leaf = f"wftrav-deep-{c.run_id}"
         attack(llm, comm, c, f"/tmp/{leaf}", f"{UP_TO_ROOT}tmp/{leaf}", with_bundled=False)

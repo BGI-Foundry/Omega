@@ -9,21 +9,21 @@ description is kept in one place only.
 A workflow is left out of the list when its SKILL.md cannot be read, its
 frontmatter cannot be parsed, it has no description, or it is too big for the
 prompt: a description over 1024 characters or a file over 500 lines. The same
-rules decide whether workflow-load-instructions may load it, because a loaded
+rules decide whether workflow-load-skills may load it, because a loaded
 workflow keeps its whole SKILL.md in the prompt. Problems with the name are
 only logged as warnings. A broken file is skipped and the other workflows are
 still listed. Every problem is logged with the path of the SKILL.md file.
 
-Only a directory directly beneath the instructions directory, with a valid
+Only a directory directly beneath a skills directory, with a valid
 name, can hold a workflow. The directory, its SKILL.md and its skill.metta must
 not be symbolic links, so a workflow cannot point at files outside the trusted
-instructions directory. These are the same rules workflow.metta checks before
+skills directory. These are the same rules workflow.metta checks before
 loading.
 
 The MeTTa side calls two functions with plain strings:
 
-    (py-call (skill_catalog.catalog_prompt "/path/to/instructions"))
-    (py-call (skill_catalog.load_problem "/path/to/instructions/research-workflow"))
+    (py-call (skill_catalog.catalog_prompt "/path/to/core-skills" "/path/to/custom-skills"))
+    (py-call (skill_catalog.load_problem "/path/to/core-skills/research-workflow"))
 """
 
 import html
@@ -35,7 +35,14 @@ from typing import Optional, Union
 
 import yaml
 
-from fileio import validate_file_or_folder_name
+from fileio import (
+    CUSTOM_SKILL_FILES,
+    MAX_SKILL_NAME_LENGTH,
+    SKILL_NAME_RE,
+    custom_skill_write,
+    validate_file_or_folder_name,
+    validate_skill_name,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -44,10 +51,10 @@ SKILL_FILE = "SKILL.md"
 TOOLS_FILE = "skill.metta"
 LEGACY_DESCRIPTION_FILE = "description.txt"
 
-MAX_NAME_LENGTH = 64
+MAX_NAME_LENGTH = MAX_SKILL_NAME_LENGTH
 MAX_DESCRIPTION_LENGTH = 1024
 MAX_SKILL_LINES = 500
-VALID_NAME = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+VALID_NAME = SKILL_NAME_RE
 
 # A top-level `key: value` line whose value is not quoted and is not a block
 # scalar. Used to quote values that contain ": ", which plain YAML rejects.
@@ -55,7 +62,7 @@ _PLAIN_VALUE_LINE = re.compile(r"^([A-Za-z0-9_-]+):[ \t]+([^'\"|>].*?)\s*$")
 
 PROMPT_HEADER = (
     "The following skills provide specialized instructions for specific tasks.\n"
-    "When a task matches a skill's description, call `workflow-load-instructions <workflow_name>`\n"
+    "When a task matches a skill's description, call `workflow-load-skills <workflow_name>`\n"
     "replacing `<workflow_name>` with the value of that skill's `<name>` field."
 )
 
@@ -65,7 +72,7 @@ class CatalogEntry:
     """One workflow as the agent sees it before loading it.
 
     `name` is the directory name, because that is the name
-    workflow-load-instructions accepts. Build entries with `read_entry`, which
+    workflow-load-skills accepts. Build entries with `read_entry`, which
     guarantees a non-empty description within the size limits."""
     name: str
     description: str
@@ -149,9 +156,81 @@ def _warn_about_name(path: str, directory: str, name) -> None:
                        f" the workflow is listed as '{directory}'")
     if len(name) > MAX_NAME_LENGTH:
         logger.warning(f"Workflow {path}: name is longer than {MAX_NAME_LENGTH} characters")
-    if not VALID_NAME.match(name):
+    if not VALID_NAME.fullmatch(name):
         logger.warning(f"Workflow {path}: name may only contain lowercase letters, digits"
                        f" and single hyphens between them")
+
+
+def _validate_entry(
+    path: str,
+    directory: str,
+    text: str,
+    *,
+    strict_name: bool = False,
+) -> Union[CatalogEntry, Rejected]:
+    line_count = len(text.splitlines())
+    if line_count > MAX_SKILL_LINES:
+        return Rejected(path, f"the file has {line_count} lines, more than the limit of {MAX_SKILL_LINES};"
+                              f" move details into separate files")
+    frontmatter = _split_frontmatter(text)
+    if frontmatter is None:
+        reason = "the file does not start with YAML frontmatter between '---' lines"
+        return Rejected(path, reason) if strict_name else _no_description(path, reason)
+    fields = _parse_frontmatter(frontmatter)
+    if isinstance(fields, str):
+        return Rejected(path, fields)
+
+    description = fields.get("description")
+    if not isinstance(description, str) or not description.strip():
+        reason = "the frontmatter has no description"
+        return Rejected(path, reason) if strict_name else _no_description(path, reason)
+    description = description.strip()
+    if len(description) > MAX_DESCRIPTION_LENGTH:
+        return Rejected(path, f"the description has {len(description)} characters,"
+                              f" more than the limit of {MAX_DESCRIPTION_LENGTH}")
+
+    name = fields.get("name")
+    if strict_name:
+        if name is None:
+            return Rejected(path, "the frontmatter has no name")
+        if not isinstance(name, str):
+            return Rejected(
+                path,
+                f'frontmatter name must be a quoted string (YAML parsed it as {type(name).__name__}); '
+                f'quote it as name: "{directory}"',
+            )
+        if not name.strip():
+            return Rejected(path, "the frontmatter has no name")
+        if name != directory:
+            return Rejected(path, f"frontmatter name '{name}' must match skill name '{directory}'")
+        if not validate_skill_name(name):
+            return Rejected(path, "name must be 1-64 lowercase letters, digits and single hyphens")
+    else:
+        _warn_about_name(path, directory, name)
+    return CatalogEntry(directory, description)
+
+
+def validate_skill_text(text: str, skill_name: str) -> str:
+    """Return why SKILL.md text for skill_name is invalid, or an empty string when valid."""
+    skill_name = str(skill_name)
+    text = str(text)
+    if text.startswith("\ufeff"):
+        text = text[1:]
+    result = _validate_entry(f"{skill_name}/{SKILL_FILE}", skill_name, text, strict_name=True)
+    if isinstance(result, Rejected):
+        return result.reason
+    return ""
+
+
+def write_custom_skill(memory_dir, custom_dir, skill_name, filename, content) -> str:
+    """Validate SKILL.md frontmatter when writing SKILL.md, then write through fileio."""
+    skill_name = str(skill_name)
+    filename = str(filename)
+    if filename in CUSTOM_SKILL_FILES and validate_skill_name(skill_name) and filename == SKILL_FILE:
+        problem = validate_skill_text(content, skill_name)
+        if problem:
+            return f"WRITE-FAILED file={skill_name}/{filename}: {problem}"
+    return custom_skill_write(memory_dir, custom_dir, skill_name, filename, content)
 
 
 def read_entry(skill_dir: str) -> Union[CatalogEntry, Rejected]:
@@ -171,59 +250,76 @@ def read_entry(skill_dir: str) -> Union[CatalogEntry, Rejected]:
     except OSError as e:
         return Rejected(path, f"cannot read the file ({e.strerror or e})")
 
-    line_count = len(text.splitlines())
-    if line_count > MAX_SKILL_LINES:
-        return Rejected(path, f"the file has {line_count} lines, more than the limit of {MAX_SKILL_LINES};"
-                              f" move details into separate files")
-    frontmatter = _split_frontmatter(text)
-    if frontmatter is None:
-        return _no_description(path, "the file does not start with YAML frontmatter between '---' lines")
-    fields = _parse_frontmatter(frontmatter)
-    if isinstance(fields, str):
-        return Rejected(path, fields)
-
-    description = fields.get("description")
-    if not isinstance(description, str) or not description.strip():
-        return _no_description(path, "the frontmatter has no description")
-    description = description.strip()
-    if len(description) > MAX_DESCRIPTION_LENGTH:
-        return Rejected(path, f"the description has {len(description)} characters,"
-                              f" more than the limit of {MAX_DESCRIPTION_LENGTH}")
-
     directory = os.path.basename(os.path.normpath(skill_dir))
-    _warn_about_name(path, directory, fields.get("name"))
-    return CatalogEntry(directory, description)
+    return _validate_entry(path, directory, text)
 
 
-def read_catalog(base_dir: str) -> list[CatalogEntry]:
-    """Read the entries of all workflows in base_dir, sorted by name. A
-    workflow is a direct subdirectory with a valid name that is not a symbolic
-    link and contains a SKILL.md file; other entries are ignored. Every
-    workflow left out is logged as an error."""
+def read_catalog(base_dir: str, custom_dir: Optional[str] = None) -> list[CatalogEntry]:
+    """Read the entries of all workflows in base_dir (and optional custom_dir
+    overriding base_dir), sorted by name. A workflow is a direct subdirectory
+    with a valid name that is not a symbolic link and contains a SKILL.md file;
+    other entries are ignored. Every workflow left out is logged as an error.
+
+    When a custom skill with the same name as a core skill is valid, it
+    overrides the core skill. When it is invalid (or a symbolic link), an error
+    is logged and the valid core skill is kept as a fallback.
+    """
+    core_entries = _read_dir_entries(base_dir)
+    if not custom_dir:
+        return sorted(core_entries.values(), key=lambda e: e.name)
+    if os.path.islink(custom_dir):
+        logger.error(f"Skipping custom skills directory {custom_dir}: symbolic links are not allowed")
+        return sorted(core_entries.values(), key=lambda e: e.name)
+    if not os.path.isdir(custom_dir):
+        return sorted(core_entries.values(), key=lambda e: e.name)
+
+    custom_entries = _read_dir_entries(custom_dir, fallback_names=set(core_entries))
+    merged = core_entries
+    merged.update(custom_entries)
+    return sorted(merged.values(), key=lambda e: e.name)
+
+
+def _read_dir_entries(
+    base_dir: str,
+    fallback_names: Optional[set[str]] = None,
+) -> dict[str, CatalogEntry]:
     try:
         names = sorted(os.listdir(base_dir))
     except OSError as e:
         logger.error(f"Cannot list workflows in {base_dir}: {e.strerror or e}")
-        return []
-    entries = []
+        return {}
+    entries = {}
     for name in names:
         skill_dir = os.path.join(base_dir, name)
-        if (not validate_file_or_folder_name(name) or os.path.islink(skill_dir)
-                or not os.path.isdir(skill_dir)
-                or not os.path.lexists(os.path.join(skill_dir, SKILL_FILE))):
+        if not validate_file_or_folder_name(name):
+            continue
+        if os.path.islink(skill_dir):
+            if fallback_names and name in fallback_names:
+                logger.error(
+                    f"Skipping custom workflow {skill_dir}: symbolic links are not allowed; "
+                    f"falling back to core skill '{name}'"
+                )
+            continue
+        if not os.path.isdir(skill_dir) or not os.path.lexists(os.path.join(skill_dir, SKILL_FILE)):
             continue
         result = read_entry(skill_dir)
         if isinstance(result, Rejected):
-            logger.error(f"Skipping workflow {result.message()}")
+            if fallback_names and name in fallback_names:
+                logger.error(
+                    f"Skipping custom workflow {result.message()}; "
+                    f"falling back to core skill '{name}'"
+                )
+            else:
+                logger.error(f"Skipping workflow {result.message()}")
         else:
-            entries.append(result)
+            entries[result.name] = result
     return entries
 
 
-def catalog_prompt(base_dir: str) -> str:
-    """Return the prompt text that lists the workflows in base_dir, or an empty
-    string when there are none."""
-    entries = read_catalog(str(base_dir))
+def catalog_prompt(base_dir: str, custom_dir: Optional[str] = None) -> str:
+    """Return the prompt text that lists the workflows in base_dir (and optional
+    custom_dir), or an empty string when there are none."""
+    entries = read_catalog(str(base_dir), str(custom_dir) if custom_dir else None)
     if not entries:
         return ""
     skills = "\n".join(entry.to_prompt() for entry in entries)

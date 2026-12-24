@@ -1,1 +1,1 @@
-../../../../plugins/workflow/instructions/test-workflow/SKILL.md
+../../../../plugins/workflow/core-skills/test-workflow/SKILL.md
