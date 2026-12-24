@@ -94,6 +94,22 @@ _HISTORY_BLOCK_START_RE = re.compile(r'\("\d{4}-\d{2}-\d{2}')
 _SEND_SKILL_RE = re.compile(r'\(send\s+"((?:[^"\\]|\\.)*)"', re.DOTALL)
 
 
+def test_format_history_string_distinguishes_newlines_and_literal_backslashes(helper):
+    actual_newline = helper.format_history_string("Hello\nWorld")
+    literal_escape = helper.format_history_string("Hello\\nWorld")
+    trailing_backslash = helper.format_history_string("C:\\")
+    unicode_text = helper.format_history_string("caf\u00e9")
+
+    assert actual_newline == '"Hello\\nWorld"'
+    assert literal_escape == '"Hello\\\\nWorld"'
+    assert actual_newline != literal_escape
+    assert trailing_backslash == '"C:\\\\"'
+    assert unicode_text == '"caf\u00e9"'
+    assert json.loads(actual_newline) == "Hello\nWorld"
+    assert json.loads(literal_escape) == "Hello\\nWorld"
+    assert json.loads(trailing_backslash) == "C:\\"
+
+
 def test_format_history_record_keeps_embedded_timestamp_lines_inside_record(helper):
     message = 'first\n("2026-12-10 12:00:00"\nHUMAN_MESSAGE: second'
     record = helper.format_history_record(
@@ -137,7 +153,7 @@ def test_format_history_record_preserves_quotes_backslashes_unicode_and_literal_
     assert json.loads(human_line[len(' "HUMAN_MESSAGE: " '):]) == message
 
 
-def test_format_history_record_keeps_swrite_response_quotes_and_escapes_newlines(helper):
+def test_format_history_record_keeps_serialized_response_quotes_and_escapes_newlines(helper):
     response_sexpr = '((send "line1\n(\\"2026-12-10 12:00:00\\"\r\n\\"quoted\\")"))'
     record = helper.format_history_record(
         "2026-07-30 12:00:00",
@@ -150,7 +166,7 @@ def test_format_history_record_keeps_swrite_response_quotes_and_escapes_newlines
     assert len(lines) == 4
     assert len([line for line in lines if helper.TS_RE.search(line)]) == 1
     assert len(_HISTORY_BLOCK_START_RE.findall(record)) == 1
-    # Existing swrite quote escaping must not be double-escaped.
+    # Existing pre-serialized quote escaping must not be double-escaped.
     assert '\\\\\\"' not in lines[2]
     matches = _SEND_SKILL_RE.findall(record)
     assert len(matches) == 1

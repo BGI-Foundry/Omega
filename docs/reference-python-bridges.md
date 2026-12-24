@@ -76,7 +76,8 @@ String, time, path, and version utilities used by the loop and the tools.
 
 | Function | Purpose |
 |---|---|
-| `format_history_record(timestamp, last_message, response_sexpr, has_new_message, error_sexpr="")` | Format one timestamped `memory/history.metta` S-expression record, quoting plain string fields with `json.dumps` and escaping line breaks in pre-serialized S-expression fields. |
+| `format_history_string(text)` | Serialize a plain string as a single-line double-quoted literal with `json.dumps(..., ensure_ascii=False)` and escaped line separators (used for `memory/history.metta` fields and nested S-expression strings). |
+| `format_history_record(timestamp, last_message, response_sexpr, has_new_message, error_sexpr="")` | Format one timestamped `memory/history.metta` S-expression record, quoting plain string fields with `format_history_string` and keeping pre-serialized S-expression fields on a single line. |
 | `format_history_note(timestamp, text)` | Format one timestamped `memory/history.metta` S-expression carrying a plain text note (used by OpenClaw result collection). |
 | `extract_timestamp(line)` | Parse the timestamp in a `memory/history.metta` line, or return `None`. |
 | `around_time(ts, n)` | Backs `(episodes ts)`. Finds the line of `memory/history.metta` whose timestamp is closest to `ts` and returns it with up to `n` lines before and after it, at most `2n+1` lines, each prefixed with its line number. |
@@ -118,6 +119,7 @@ Prolog helpers imported via `import_prolog_functions_from_file`.
 |---|---|
 | `shell/2` | Run a shell command as `timeout -k 1s 5s sh -c <command>`, passing the command unchanged, and capture stdout and stderr together. Returns `timeout_error` if the command is still running after 5 seconds. |
 | `first_char/2` | Return the first character of a string. `src/skills.metta` imports it, and no code calls it. |
+| `format_history_sexpr/2` | Serialize a MeTTa S-expression for `memory/history.metta`, delegating string literals to `helper.format_history_string` so backslashes, quotes, and line separators remain escaped and distinct. |
 
 ## `src/websearch.py`
 

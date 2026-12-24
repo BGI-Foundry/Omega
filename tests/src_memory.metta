@@ -1,6 +1,8 @@
 !(import! &self ./tests/lib/utils)
+!(import! &self (library lib_import))
 !(import! &self ../src/helper.py)
 !(import! &self ./src/utils)
+!(import_prolog_functions_from_file ./src/skills.pl (format_history_sexpr))
 !(import! &self ./src/memory)
 
 ; Formatted record keeps embedded timestamp/header lines inside single-line quoted strings
@@ -59,3 +61,50 @@
 !(test (contains-text (sampleNote) "OPENCLAW_RESULT id=oc-2 status=ok") True)
 !(test (contains-text (sampleNote) "\nOPENCLAW_RESULT id=oc-2") False)
 !(test (car-atom (sread (sampleNote))) "2026-07-30 12:03:00")
+
+; Actual newlines and literal \n sequences remain distinct in serialized S-expressions
+(= (newlineResponseRecord)
+   (formatHistoryRecord
+     "2026-07-30 12:04:00"
+     "two lines"
+     ((send "Hello\nWorld"))
+     True
+     ()))
+
+(= (literalBackslashNRecord)
+   (formatHistoryRecord
+     "2026-07-30 12:04:00"
+     "two lines"
+     ((send "Hello\\nWorld"))
+     True
+     ()))
+
+!(test (== (newlineResponseRecord) (literalBackslashNRecord)) False)
+!(test (contains-text (newlineResponseRecord) "\"Hello\\nWorld\"") True)
+!(test (contains-text (newlineResponseRecord) "\"Hello\\\\nWorld\"") False)
+!(test (contains-text (literalBackslashNRecord) "\"Hello\\\\nWorld\"") True)
+!(test (== (sread (newlineResponseRecord))
+           ("2026-07-30 12:04:00" "HUMAN_MESSAGE: " "two lines" ((send "Hello\nWorld"))))
+       True)
+!(test (== (sread (literalBackslashNRecord))
+           ("2026-07-30 12:04:00" "HUMAN_MESSAGE: " "two lines" ((send "Hello\\nWorld"))))
+       True)
+
+; Trailing backslashes and escaped quotes inside response and ERROR_FEEDBACK round-trip cleanly
+(= (backslashEdgeRecord)
+   (formatHistoryRecord
+     "2026-07-30 12:05:00"
+     "paths"
+     ((send "C:\\") (shell "printf \"a\\nb\""))
+     True
+     (("err C:\\" (shell "bad\\n")))))
+
+!(test (contains-text (backslashEdgeRecord) "\"C:\\\\\"") True)
+!(test (== (sread (backslashEdgeRecord))
+           ("2026-07-30 12:05:00"
+            "HUMAN_MESSAGE: "
+            "paths"
+            ((send "C:\\") (shell "printf \"a\\nb\""))
+            ERROR_FEEDBACK:
+            (("err C:\\" (shell "bad\\n")))))
+       True)

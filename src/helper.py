@@ -35,7 +35,7 @@ def _escape_history_line(text) -> str:
     return normalize_string(text).translate(_HISTORY_LINE_ESCAPES)
 
 
-def _format_history_string(text) -> str:
+def format_history_string(text) -> str:
     """Serialize a plain string field as a single-line double-quoted literal."""
     return json.dumps(normalize_string(text), ensure_ascii=False).translate(_HISTORY_LINE_ESCAPES)
 
@@ -60,12 +60,13 @@ def format_history_record(
     Plain string fields (`timestamp`, `last_message`) are JSON-quoted with
     `ensure_ascii=False` so quotes, backslashes, and line breaks remain inside
     a single-line string literal. Pre-serialized S-expression fields
-    (`response_sexpr`, `error_sexpr`, already formatted by MeTTa `swrite`)
-    only have raw line breaks escaped so existing quote escaping is preserved.
+    (`response_sexpr`, `error_sexpr`, formatted by `format_history_sexpr`)
+    keep their string escaping and still escape any raw line breaks as a
+    safeguard.
     """
-    lines = [f"({_format_history_string(timestamp)}"]
+    lines = [f"({format_history_string(timestamp)}"]
     if _as_bool(has_new_message):
-        lines.append(f' "HUMAN_MESSAGE: " {_format_history_string(last_message)}')
+        lines.append(f' "HUMAN_MESSAGE: " {format_history_string(last_message)}')
     lines.append(f" {_escape_history_line(response_sexpr)}")
     if error_sexpr:
         err = _escape_history_line(error_sexpr)
@@ -78,8 +79,8 @@ def format_history_record(
 def format_history_note(timestamp, text) -> str:
     """Format one timestamped history.metta S-expression carrying a plain text note."""
     return "\n".join([
-        f"({_format_history_string(timestamp)}",
-        f" {_format_history_string(text)}",
+        f"({format_history_string(timestamp)}",
+        f" {format_history_string(text)}",
         ")",
     ])
 

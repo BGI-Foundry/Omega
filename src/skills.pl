@@ -54,3 +54,17 @@ read_file_tail(Path, MaxChars, Text) :-
         ),
         close(In)
     ).
+
+% Serialize a MeTTa S-expression for history.metta while escaping backslashes,
+% quotes, and line separators inside string literals via helper.format_history_string.
+format_history_sexpr(X, S) :- var(X), !, swrite(X, S).
+format_history_sexpr([], "()") :- !.
+format_history_sexpr(X, S) :-
+    is_list(X), !,
+    maplist(format_history_sexpr, X, Parts),
+    atomics_to_string(Parts, ' ', Body),
+    format(string(S), '(~w)', [Body]).
+format_history_sexpr(X, S) :-
+    string(X), !,
+    py_call(helper:format_history_string(X), S, [py_string_as(string)]).
+format_history_sexpr(X, S) :- swrite(X, S).

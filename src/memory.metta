@@ -34,8 +34,8 @@
          "")))
 
 (= (formatHistoryRecord $ts $lastmessage $response $msgnew $err)
-   (let* (($resp_str (swrite $response))
-          ($err_str (if (== $err ()) "" (swrite $err))))
+   (let* (($resp_str (format_history_sexpr $response))
+          ($err_str (if (== $err ()) "" (format_history_sexpr $err))))
      (if $msgnew
          (py-call (helper.format_history_record $ts $lastmessage $resp_str 1 $err_str))
          (py-call (helper.format_history_record $ts "" $resp_str 0 $err_str)))))
