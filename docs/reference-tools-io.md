@@ -47,7 +47,7 @@ On exit status 0, the tool returns stdout and stderr together, including an empt
 Read a file into a string.
 
 ### Parameters
-- `filename` — absolute or relative filesystem path. MeTTa library paths of the form `(library Omega ./memory/prompt.txt)` are also accepted (see `getPrompt`).
+- `filename` — absolute or relative filesystem path. MeTTa library paths of the form `(library Omega ./prompts/prompt.txt)` are also accepted (see `getPrompt`).
 
 ### Returns
 The file's contents as a single string.

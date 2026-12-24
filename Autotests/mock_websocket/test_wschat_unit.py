@@ -14,7 +14,10 @@ test_*_ws_mock.py integration suite, which needs a `-t websocket` container.
 import importlib.util
 import json
 import os
+import sys
 import uuid
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -44,6 +47,46 @@ def wschat():
 
 def _user_message(seq, text):
     return json.dumps({"type": "user_message", "seq": seq, "text": text})
+
+
+@pytest.mark.parametrize("settings, expected", [
+    ({}, 524288),
+    ({"ws_max_inbound_bytes": 1048576}, 1048576),
+    ({"ws_max_inbound_bytes": "131072"}, 131072),
+    ({"ws_max_inbound_bytes": 0}, 524288),
+    ({"ws_max_inbound_bytes": -1}, 524288),
+    ({"ws_max_inbound_bytes": None}, 524288),
+    ({"ws_max_inbound_bytes": True}, 524288),
+    ({"ws_max_inbound_bytes": 1.5}, 524288),
+    ({"ws_max_inbound_bytes": "invalid"}, 524288),
+])
+def test_connect_client_max_size(wschat, monkeypatch, settings, expected):
+    connect = Mock()
+    monkeypatch.setitem(sys.modules, "websockets.sync.client", SimpleNamespace(connect=connect))
+    monkeypatch.setattr(wschat, "config_get_by_key", settings.get)
+
+    wschat._connect_client("ws://localhost", "")
+
+    connect.assert_called_once()
+    assert connect.call_args.kwargs["max_size"] == expected
+
+
+@pytest.mark.parametrize("value", ["invalid", "-1", 0, None])
+def test_invalid_inbound_limit_logs_value_and_default(wschat, monkeypatch, caplog, value):
+    monkeypatch.setattr(wschat, "config_get_by_key", Mock(return_value=value))
+
+    assert wschat._max_inbound_bytes() == 524288
+    assert f"ws_max_inbound_bytes={value!r}" in caplog.text
+    assert "524288 bytes" in caplog.text
+
+
+def test_inbound_limit_config_error_logs_reason_and_default(wschat, monkeypatch, caplog):
+    error = ValueError("ws_max_inbound_bytes requires a numeric value")
+    monkeypatch.setattr(wschat, "config_get_by_key", Mock(side_effect=error))
+
+    assert wschat._max_inbound_bytes() == 524288
+    assert str(error) in caplog.text
+    assert "524288 bytes" in caplog.text
 
 
 def test_enqueue_join_and_last_seen(wschat):
