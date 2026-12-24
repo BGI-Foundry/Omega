@@ -92,23 +92,33 @@ def _open_dirs(stack, parent_fd, parts, create=False):
     return parent_fd
 
 
+def _relative_to_memory(memory_dir, target_dir):
+    if not str(memory_dir) or not str(target_dir):
+        return None
+    memory_path = Path(os.path.abspath(os.path.expanduser(str(memory_dir))))
+    target_path = Path(os.path.abspath(os.path.expanduser(str(target_dir))))
+    base = Path(os.path.realpath(memory_path, strict=True))
+    if target_path.is_relative_to(memory_path):
+        parts = target_path.relative_to(memory_path).parts
+    else:
+        # Paths can share a spelling such as /var even when the trusted root
+        # itself is an alias. Resolve only ancestors shared with that root.
+        shared = Path(os.path.commonpath((memory_path, target_path)))
+        resolved = Path(os.path.realpath(shared, strict=True)) / target_path.relative_to(shared)
+        if not resolved.is_relative_to(base):
+            return None
+        parts = resolved.relative_to(base).parts
+    return base, parts
+
+
 @contextmanager
 def _workflow_directory(memory_dir, workflow_dir, *, create=False):
     if not str(memory_dir) or not str(workflow_dir):
         raise ValueError("empty memory or workflow directory")
-    memory_path = Path(os.path.abspath(str(memory_dir)))
-    workflow_path = Path(os.path.abspath(str(workflow_dir)))
-    base = Path(os.path.realpath(memory_path, strict=True))
-    if workflow_path.is_relative_to(memory_path):
-        parts = workflow_path.relative_to(memory_path).parts
-    else:
-        # Paths can share a spelling such as /var even when the trusted root
-        # itself is an alias. Resolve only ancestors shared with that root.
-        shared = Path(os.path.commonpath((memory_path, workflow_path)))
-        workflow_path = Path(os.path.realpath(shared, strict=True)) / workflow_path.relative_to(shared)
-        parts = workflow_path.relative_to(base).parts
-    if not parts:
+    relative = _relative_to_memory(memory_dir, workflow_dir)
+    if relative is None or not relative[1]:
         raise ValueError("workflow directory must be below the memory directory")
+    base, parts = relative
 
     with ExitStack() as stack:
         base_fd = os.open(base, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -124,6 +134,57 @@ def prepare_workflow_directory(memory_dir, workflow_dir) -> bool:
     except (OSError, ValueError) as exc:
         logger.error(f"[FILE_IO] workflow directory unavailable path={workflow_dir} err={exc}")
         return False
+
+
+def _custom_skills_directory(memory_dir, custom_dir, *, create: bool) -> bool:
+    if not str(custom_dir):
+        return False
+    custom_path = Path(os.path.abspath(os.path.expanduser(str(custom_dir))))
+    if str(memory_dir):
+        memory_path = Path(os.path.abspath(os.path.expanduser(str(memory_dir))))
+        lexically_inside = custom_path.is_relative_to(memory_path)
+        try:
+            relative = _relative_to_memory(memory_path, custom_path)
+        except (OSError, ValueError) as exc:
+            if lexically_inside:
+                logger.error(f"[FILE_IO] custom skills directory unavailable path={custom_dir} err={exc}")
+                return False
+            relative = None
+        if relative is not None:
+            base, parts = relative
+            if not parts:
+                logger.error(f"[FILE_IO] custom skills directory must be below memory directory path={custom_dir}")
+                return False
+            try:
+                with ExitStack() as stack:
+                    base_fd = os.open(base, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                    stack.callback(os.close, base_fd)
+                    _open_dirs(stack, base_fd, parts, create)
+                return True
+            except FileNotFoundError:
+                return False
+            except (OSError, ValueError) as exc:
+                logger.error(f"[FILE_IO] custom skills directory unavailable path={custom_dir} err={exc}")
+                return False
+
+    if os.path.islink(custom_path):
+        logger.error(f"[FILE_IO] custom skills directory is a symbolic link path={custom_dir}")
+        return False
+    if create:
+        try:
+            os.makedirs(custom_path, exist_ok=True)
+        except (OSError, ValueError) as exc:
+            logger.error(f"[FILE_IO] custom skills directory unavailable path={custom_dir} err={exc}")
+            return False
+    return not os.path.islink(custom_path) and os.path.isdir(custom_path)
+
+
+def prepare_custom_skills_directory(memory_dir, custom_dir) -> bool:
+    return _custom_skills_directory(memory_dir, custom_dir, create=True)
+
+
+def custom_skills_directory_safe(memory_dir, custom_dir) -> bool:
+    return _custom_skills_directory(memory_dir, custom_dir, create=False)
 
 
 def research_directory(memory_dir, workflow_dir) -> str:

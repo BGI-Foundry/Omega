@@ -173,7 +173,7 @@ Back up or relocate its contents before freeing the name for a new state volume.
 | `pluginWorkflowMemoryDir` | `<memoryDirectory>/workflow/space` | Workflow working files. Created on startup if missing. |
 
 See the [workflow plugin guide](../plugins/workflow/README.md) for file layout,
-loading commands, and configuration migration.
+loading commands, and workflow parameters.
 
 ## Command-line overrides
 

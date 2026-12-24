@@ -8,8 +8,9 @@
 !(import! &self ./plugins/workflow/workflow)
 !(import! &self ../plugins/workflow/skill_catalog.py)
 
+!(change-state! &test-custom-skills-dir (joinPath ((projectRootDirectory) "tests" "res" "no-custom-skills")))
 (= (pluginWorkflowCoreSkillsDir) (get-state &test-skills-dir))
-(= (pluginWorkflowCustomSkillsDir) (joinPath ((projectRootDirectory) "tests" "res" "no-custom-skills")))
+(= (pluginWorkflowCustomSkillsDir) (get-state &test-custom-skills-dir))
 
 !(change-state! &test-workflow-messages ())
 (= (send $msg)
@@ -335,3 +336,75 @@
             "Unloaded workflow: research-workflow"))
        True)
 !(test (get-state &workflow_active_name) "")
+
+;;========================== Custom skills, overrides, and fallbacks =======================
+!(change-state! &test-skills-dir (joinPath ((projectRootDirectory) "plugins" "workflow" "core-skills")))
+!(change-state! &test-workspace (py-call (tempfile.TemporaryDirectory)))
+!(change-state! &test-custom-skills-dir (joinPath ((memoryDirectory) "workflow" "custom-skills")))
+
+;; Missing custom-skills directory is created under memoryDirectory without symlinks.
+!(test (exists-directory (pluginWorkflowCustomSkillsDir)) False)
+!(test (py-call (fileio.prepare_custom_skills_directory (memoryDirectory) (pluginWorkflowCustomSkillsDir))) True)
+!(test (exists-directory (pluginWorkflowCustomSkillsDir)) True)
+
+(= (active-workflow-text)
+   (match &self (= (prompt-extension workflow_active_skills) $text) $text))
+
+;; 1. Custom-only skill discovery, loading (SKILL.md + skill.metta), and unloading.
+!(make-dirs (joinPath ((pluginWorkflowCustomSkillsDir) "my-custom-skill")))
+!(py-call (fileio.write_file
+   (joinPath ((pluginWorkflowCustomSkillsDir) "my-custom-skill" "SKILL.md"))
+   "---\nname: my-custom-skill\ndescription: Custom-only workflow\n---\nCustom-only body\n"))
+!(py-call (fileio.write_file
+   (joinPath ((pluginWorkflowCustomSkillsDir) "my-custom-skill" "skill.metta"))
+   "(skill custom-only-tool \"Custom tool\" (msg))\n(= (custom-only-tool $m) (send $m))\n"))
+
+!(workflow-refresh-list)
+!(test (contains-text (workflows-available-text) "<skill><name>my-custom-skill</name><description>Custom-only workflow</description></skill>") True)
+!(collapse (workflow-load-skills my-custom-skill))
+!(test (get-state &workflow_active_name) my-custom-skill)
+!(test (contains-text (active-workflow-text) "Custom-only body") True)
+!(test (collapse (match &self (dynamic-skill custom-only-tool (custom-only-tool $desc $args)) ($desc $args)))
+       (("Custom tool" (msg))))
+!(collapse (workflow-unload-skills))
+!(test (collapse (match &self (dynamic-skill custom-only-tool $_) custom-only-tool)) ())
+
+;; 2. Valid custom skill overrides core skill (catalog, SKILL.md, and skill.metta).
+!(make-dirs (joinPath ((pluginWorkflowCustomSkillsDir) "test-workflow")))
+!(py-call (fileio.write_file
+   (joinPath ((pluginWorkflowCustomSkillsDir) "test-workflow" "SKILL.md"))
+   "---\nname: test-workflow\ndescription: Overridden test workflow\n---\nOverridden body\n"))
+!(py-call (fileio.write_file
+   (joinPath ((pluginWorkflowCustomSkillsDir) "test-workflow" "skill.metta"))
+   "(skill test-skill \"Overridden test tool\" (message))\n(= (test-skill $m) (send $m))\n"))
+
+!(workflow-refresh-list)
+!(test (contains-text (workflows-available-text) "<skill><name>test-workflow</name><description>Overridden test workflow</description></skill>") True)
+!(collapse (workflow-load-skills test-workflow))
+!(test (contains-text (active-workflow-text) "Overridden body") True)
+!(test (collapse (match &self (dynamic-skill test-skill (test-skill $desc $args)) ($desc $args)))
+       (("Overridden test tool" (message))))
+!(collapse (workflow-unload-skills))
+
+;; 3. Broken custom override falls back to core skill.
+!(py-call (fileio.write_file
+   (joinPath ((pluginWorkflowCustomSkillsDir) "test-workflow" "SKILL.md"))
+   "broken without frontmatter\n"))
+!(workflow-refresh-list)
+!(test (contains-text (workflows-available-text) "<skill><name>test-workflow</name><description>Demonstrates the workflow plugin") True)
+!(collapse (workflow-load-skills test-workflow))
+!(test (contains-text (active-workflow-text) "Test Workflow (Omega)") True)
+!(test (count-test-skill) 1)
+!(collapse (workflow-unload-skills))
+
+;; 4. Symlinked custom-skills directory is rejected at runtime.
+!(let $target (joinPath ((memoryDirectory) "saved-custom-skills"))
+   (progn
+     (py-call (os.rename (pluginWorkflowCustomSkillsDir) $target))
+     (py-call (os.symlink $target (pluginWorkflowCustomSkillsDir)))))
+!(test (valid-custom-skills-dir) False)
+!(workflow-refresh-list)
+!(test (contains-text (workflows-available-text) "my-custom-skill") False)
+!(test (rejected-workflow "my-custom-skill") True)
+
+!(py-call (.cleanup (get-state &test-workspace)))

@@ -12,8 +12,7 @@
        (Error (_loadOmegaPlugin) (strings-concat ("Core skills directory: " (pluginWorkflowCoreSkillsDir) " doesn't exist")))
        (progn
          (configure pluginWorkflowCustomSkillsDir (joinPath ((memoryDirectory) "workflow" "custom-skills")))
-         (let $customrc (make-directory-path (pluginWorkflowCustomSkillsDir)) ())
-         (if (not (exists-directory (pluginWorkflowCustomSkillsDir)))
+         (if (not (py-call (fileio.prepare_custom_skills_directory (memoryDirectory) (pluginWorkflowCustomSkillsDir))))
            (log ERROR "workflow-plugin" (strings-concat ("Could not create custom skills directory: " (pluginWorkflowCustomSkillsDir) ", only core skills are available")))
            ())
          (configure pluginWorkflowMemoryDir (joinPath ((memoryDirectory) "workflow" "space")))
@@ -45,6 +44,17 @@
 
 (= (core-skills-dir) (get-existing-dir (pluginWorkflowCoreSkillsDir)))
 
+(= (workflow-memory-root)
+   (if (empty-to-bool (translatePredicate (current_predicate (Predicate (quote (/ memoryDirectory 1))))))
+     (let $roots (collapse (memoryDirectory))
+       (if (and (not (== $roots ())) (== (get-metatype (car-atom $roots)) String))
+         (car-atom $roots)
+         ""))
+     ""))
+
+(= (valid-custom-skills-dir)
+   (py-call (fileio.custom_skills_directory_safe (workflow-memory-root) (pluginWorkflowCustomSkillsDir))))
+
 ;; The configured root is trusted. Only direct directories and plain workflow
 ;; files beneath it are eligible for discovery and loading.
 (= (workflow-symlink $path)
@@ -65,22 +75,31 @@
 ;; Custom skill overrides core skill with the same name.
 ;; If a custom override is invalid and a valid core skill exists, log an error
 ;; and fall back to the core skill; otherwise keep the custom skill.
+;; Return a boolean rather than $custom/$core directly so PeTTa does not alias
+;; $core to the clause output variable before branching.
+(= (use-custom-workflow $custom $core $name $entry $custom-skill)
+   (if (and (valid-custom-skills-dir)
+            (or (exists-directory $custom-skill) (workflow-symlink $custom-skill)))
+     (if (not (listed-workflow $core $name))
+       True
+       (if (valid-workflow-in $custom $name)
+         True
+         (if (valid-workflow-in $core $name)
+           (progn
+             (log ERROR "workflow-plugin"
+                  (strings-concat ("Custom skill '" $entry "' is invalid; falling back to core skill in " $core)))
+             False)
+           True)))
+     False))
+
 (= (workflow-dir $name)
    (let* (($custom (pluginWorkflowCustomSkillsDir))
           ($core (core-skills-dir))
           ($entry (if (== (get-metatype $name) Symbol) (swrite $name) $name))
           ($custom-skill (joinPath ($custom $entry))))
-     (if (and (exists-directory $custom)
-              (or (exists-directory $custom-skill) (workflow-symlink $custom-skill)))
-       (if (valid-workflow-in $custom $name)
-         $custom
-         (if (valid-workflow-in $core $name)
-           (progn
-             (log ERROR "workflow-plugin"
-                  (strings-concat ("Custom skill '" $entry "' is invalid; falling back to core skill in " $core)))
-             $core)
-           $custom))
-       $core)))
+     (if (use-custom-workflow $custom $core $name $entry $custom-skill)
+       (pluginWorkflowCustomSkillsDir)
+       (core-skills-dir))))
 
 (= (workflow-load-skills $name)
    (let $active (get-state &workflow_active_name)
@@ -100,7 +119,7 @@
                        (progn
                          (log INFO "workflow-plugin" (strings-concat ("Loading workflow skills for: " $name)))
                          (add-prompt-extension workflow_active_skills (active-skills $content))
-                         (add-workflow-skills $name)
+                         (add-workflow-skills $base $name)
                          (change-state! &workflow_active_name $name)
                          (send (strings-concat ("Loaded workflow: " $name
                                                 ". Instructions active in context until completion."))))))))))))
@@ -124,8 +143,8 @@
             " EXECUTE ONLY COMMANDS YOU DEEM SAFE; OTHERWISE SKIP OR ASK THE USER.")))
 
 ; to load skills descriptions which are defined only for current workflow
-(= (add-workflow-skills $name)
-   (let $path (joinPath ((workflow-dir $name) $name "skill"))
+(= (add-workflow-skills $base $name)
+   (let $path (joinPath ($base $name "skill"))
             (progn
               (import! &workflow_skills $path)
               (collapse (match &workflow_skills (skill $func $desc $args) (add-skill $func $desc $args)))
@@ -159,7 +178,8 @@
 
 ;; re-reads available workflows into the prompt
 (= (workflow-refresh-list)
-   (let $text (workflow-catalog (core-skills-dir) (pluginWorkflowCustomSkillsDir))
+   (let* (($custom (if (valid-custom-skills-dir) (pluginWorkflowCustomSkillsDir) ""))
+          ($text (workflow-catalog (core-skills-dir) $custom)))
      (progn
        (remove-prompt-extension workflows-available)
        (if (== (string_length $text) 0)

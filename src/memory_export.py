@@ -36,7 +36,8 @@ def _resolve_chroma_path() -> Path:
 
 def _resolve_config_path(key: str, default: Path) -> Path:
     configured = config_get_by_key(key, str(default))
-    return Path(str(configured)).expanduser().resolve()
+    # Keep symlinks below memory_dir unresolved so import-kb symlink checks see them.
+    return Path(os.path.abspath(os.path.expanduser(str(configured))))
 
 
 def _cloud_embedder(provider, model):

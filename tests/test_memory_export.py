@@ -425,6 +425,77 @@ def test_storage_paths_are_resolved_from_omega_config(
     ) == tmp_path / "configured-space"
 
 
+def test_create_memory_store_preserves_symlinks_for_skills_and_space(
+    handler,
+    monkeypatch,
+    tmp_path,
+):
+    created_stores = install_fake_memory_store(monkeypatch, tmp_path)
+    memory_dir = tmp_path / "memory"
+    memory_dir.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    outside_skills = outside / "skills"
+    outside_space = outside / "space"
+    outside_skills.mkdir()
+    outside_space.mkdir()
+
+    workflow = memory_dir / "workflow"
+    workflow.mkdir()
+    skills_link = workflow / "custom-skills"
+    space_link = workflow / "space"
+    skills_link.symlink_to(outside_skills, target_is_directory=True)
+    space_link.symlink_to(outside_space, target_is_directory=True)
+
+    monkeypatch.setattr(handler, "_resolve_memory_dir", lambda: memory_dir)
+    monkeypatch.setattr(handler, "_resolve_chroma_path", lambda: memory_dir / "chroma_db")
+    monkeypatch.setattr(handler, "config_get_by_key", lambda key, default=None: default)
+
+    handler.create_memory_store()
+
+    assert created_stores[0]["skills_dir"] == skills_link
+    assert created_stores[0]["space_dir"] == space_link
+    assert created_stores[0]["skills_dir"] != outside_skills
+    assert created_stores[0]["space_dir"] != outside_space
+
+    # Also verify a symlinked workflow parent is not dereferenced.
+    skills_link.unlink()
+    space_link.unlink()
+    workflow.rmdir()
+    workflow.symlink_to(outside, target_is_directory=True)
+
+    handler.create_memory_store()
+
+    assert created_stores[1]["skills_dir"] == memory_dir / "workflow" / "custom-skills"
+    assert created_stores[1]["space_dir"] == memory_dir / "workflow" / "space"
+
+
+def test_default_config_yaml_does_not_override_memory_dir_workflow_defaults(
+    handler,
+    monkeypatch,
+    tmp_path,
+):
+    import config as omega_config
+
+    created_stores = install_fake_memory_store(monkeypatch, tmp_path)
+    custom_memory = tmp_path / "alt-memory"
+    custom_memory.mkdir()
+    monkeypatch.delenv("OMEGA_pluginWorkflowCustomSkillsDir", raising=False)
+    monkeypatch.delenv("OMEGA_pluginWorkflowMemoryDir", raising=False)
+    monkeypatch.delenv("OMEGA_memoryDirectory", raising=False)
+    monkeypatch.delenv("OMEGA_embeddingprovider", raising=False)
+    try:
+        omega_config.init_config([f"memoryDirectory={custom_memory}"])
+        monkeypatch.setattr(handler, "config_get_by_key", omega_config.config_get_by_key)
+
+        handler.create_memory_store()
+    finally:
+        omega_config.init_config([])
+
+    assert created_stores[0]["skills_dir"] == custom_memory.resolve() / "workflow" / "custom-skills"
+    assert created_stores[0]["space_dir"] == custom_memory.resolve() / "workflow" / "space"
+
+
 def test_websocket_defers_memory_export_to_core_dispatch(monkeypatch):
     config = types.ModuleType("config")
     config.config_get_by_key = lambda key, default=None: default

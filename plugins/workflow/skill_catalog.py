@@ -14,16 +14,16 @@ workflow keeps its whole SKILL.md in the prompt. Problems with the name are
 only logged as warnings. A broken file is skipped and the other workflows are
 still listed. Every problem is logged with the path of the SKILL.md file.
 
-Only a directory directly beneath the instructions directory, with a valid
+Only a directory directly beneath a skills directory, with a valid
 name, can hold a workflow. The directory, its SKILL.md and its skill.metta must
 not be symbolic links, so a workflow cannot point at files outside the trusted
-instructions directory. These are the same rules workflow.metta checks before
+skills directory. These are the same rules workflow.metta checks before
 loading.
 
 The MeTTa side calls two functions with plain strings:
 
-    (py-call (skill_catalog.catalog_prompt "/path/to/instructions"))
-    (py-call (skill_catalog.load_problem "/path/to/instructions/research-workflow"))
+    (py-call (skill_catalog.catalog_prompt "/path/to/core-skills" "/path/to/custom-skills"))
+    (py-call (skill_catalog.load_problem "/path/to/core-skills/research-workflow"))
 """
 
 import html
@@ -206,7 +206,12 @@ def read_catalog(base_dir: str, custom_dir: Optional[str] = None) -> list[Catalo
     is logged and the valid core skill is kept as a fallback.
     """
     core_entries = _read_dir_entries(base_dir)
-    if not custom_dir or not os.path.isdir(custom_dir):
+    if not custom_dir:
+        return sorted(core_entries.values(), key=lambda e: e.name)
+    if os.path.islink(custom_dir):
+        logger.error(f"Skipping custom skills directory {custom_dir}: symbolic links are not allowed")
+        return sorted(core_entries.values(), key=lambda e: e.name)
+    if not os.path.isdir(custom_dir):
         return sorted(core_entries.values(), key=lambda e: e.name)
 
     custom_entries = _read_dir_entries(custom_dir, fallback_names=set(core_entries))
