@@ -5,13 +5,13 @@
 (skill research-step "Mark research step done" (research_name step result next_action))
 (skill research-checkpoint "Pause for user approval" (researchname message))
 (skill research-complete "Finish research and unload workflow" (researchname))
-(skill load-research-dynamic-instructions " Load a generated file into active context" (researchname_in_quotes filename_in_quotes))
+(skill load-research-dynamic-skills " Load a generated file into active context" (researchname_in_quotes filename_in_quotes))
 (skill research-write-file "Write a UTF-8 file inside an existing research project" (research_name relative_path content))
 (skill researchDir "Get research directory" ())
 
 ;; Actual skills implementation
 
-(= (load-research-dynamic-instructions $research-name $filename)
+(= (load-research-dynamic-skills $research-name $filename)
    (if (not (valid-file-or-folder-name $research-name))
        (send (file-or-folder-name-error "research name"))
        (if (not (valid-file-or-folder-name $filename))
@@ -20,7 +20,7 @@
              (let $message (string_concat "" (car-atom (cdr-atom $result)))
                (if (== (car-atom $result) ok)
                  (progn
-                   (workflow-change-active-instructions $message)
+                   (workflow-change-active-skills $message)
                    (send (strings-concat ("Loaded " $filename " for " $research-name ". Following instructions."))))
                  (send $message)))))))
 
@@ -66,6 +66,6 @@
          (let $location (if (== $dirs ()) "Research directory is unavailable."
                            (strings-concat ("Results in " (car-atom $dirs) "/" $research-name "/")))
            (progn (send (strings-concat ("Research complete: " $research-name "\n" $location)))
-                  (workflow-unload-instructions)
+                  (workflow-unload-skills)
                   "Research complete, workflow unloaded")))
        (send (file-or-folder-name-error "research name"))))

@@ -797,29 +797,34 @@ def test_memory_import_replaces_an_interrupted_copy(docker_root, tmp_path):
     assert _read(new / "history.metta") == "(imported and used)\n"
 
 
-@pytest.mark.parametrize(("flag", "preserved_file", "import_env"), [
-    ("--only-history", "chroma_db/chroma.sqlite3", "MEMORY_IMPORT_NO_VECTOR=1"),
-    ("--only-vector", "history.metta", "MEMORY_IMPORT_NO_HISTORY=1"),
+@pytest.mark.parametrize(("flag", "preserved_files", "import_envs"), [
+    ("--only-history", ("chroma_db/chroma.sqlite3",), ("MEMORY_IMPORT_NO_VECTOR=1", "MEMORY_IMPORT_NO_SKILLS=1")),
+    ("--only-vector", ("history.metta",), ("MEMORY_IMPORT_NO_HISTORY=1", "MEMORY_IMPORT_NO_SKILLS=1")),
+    ("--only-skills", ("history.metta", "chroma_db/chroma.sqlite3"), ("MEMORY_IMPORT_NO_HISTORY=1", "MEMORY_IMPORT_NO_VECTOR=1")),
 ])
 def test_partial_import_after_interruption_keeps_unselected_memory(
-    docker_root, tmp_path, flag, preserved_file, import_env
+    docker_root, tmp_path, flag, preserved_files, import_envs
 ):
     old, new = _interrupted_migration(docker_root, image_files=True)
-    preserved = new / preserved_file
     contents = b"current memory on the new volume\n"
-    preserved.write_bytes(contents)
+    preserved_paths = [new / rel for rel in preserved_files]
+    for preserved in preserved_paths:
+        preserved.write_bytes(contents)
 
     result = _launcher(docker_root, *_memory_import_arguments(docker_root, tmp_path), flag)
 
     assert result.returncode == 0, result.stderr
-    assert preserved.is_file() and preserved.read_bytes() == contents
+    for preserved in preserved_paths:
+        assert preserved.is_file() and preserved.read_bytes() == contents
     assert not (old / ".migration-started").exists()
-    assert any(call.startswith("run -d") and import_env in call.split() for call in _calls(docker_root))
+    run_calls = [call.split() for call in _calls(docker_root) if call.startswith("run -d")]
+    assert any(all(env in tokens for env in import_envs) for tokens in run_calls)
 
     again = _launcher(docker_root, "start", "-d", IMAGE)
 
     assert again.returncode == 0, again.stderr
-    assert preserved.read_bytes() == contents
+    for preserved in preserved_paths:
+        assert preserved.read_bytes() == contents
 
 
 def test_memory_import_keeps_the_interrupted_state_when_the_volume_cannot_be_removed(docker_root, tmp_path):
@@ -955,3 +960,109 @@ def test_start_selects_binding_secret(docker_root, monkeypatch):
     monkeypatch.setenv("OMEGA_AUTH_SECRET", "configured-secret")
     assert start_secret() == "configured-secret"
     assert start_secret("-s", "command-line-secret") == "command-line-secret"
+
+
+def test_start_migrates_legacy_workflow_space_to_workflow_space_dir(docker_root):
+    memory = docker_root / "volumes" / "omega-memory"
+    legacy = memory / "workflow_space" / "research" / "old plan"
+    legacy.mkdir(parents=True)
+    (legacy / "02_plan.md").write_text("saved plan\n")
+    (memory / "workflow_space" / ".keep").write_text("marker\n")
+    (memory / "history.metta").write_text("(kept history)\n")
+
+    result = _launcher(docker_root, "start", "-d", IMAGE)
+
+    assert result.returncode == 0, result.stderr
+    assert not (memory / "workflow_space").exists()
+    assert _read(memory / "workflow" / "space" / "research" / "old plan" / "02_plan.md") == "saved plan\n"
+    assert _read(memory / "workflow" / "space" / ".keep") == "marker\n"
+    assert _read(memory / "history.metta") == "(kept history)\n"
+
+
+def test_start_migrates_legacy_workflow_space_into_empty_target(docker_root):
+    memory = docker_root / "volumes" / "omega-memory"
+    (memory / "workflow_space" / "research" / "plan-a").mkdir(parents=True)
+    (memory / "workflow_space" / "research" / "plan-a" / "02_plan.md").write_text("plan a\n")
+    (memory / "workflow" / "space").mkdir(parents=True)
+
+    result = _launcher(docker_root, "start", "-d", IMAGE)
+
+    assert result.returncode == 0, result.stderr
+    assert not (memory / "workflow_space").exists()
+    assert _read(memory / "workflow" / "space" / "research" / "plan-a" / "02_plan.md") == "plan a\n"
+
+
+def test_start_merges_non_conflicting_legacy_workflow_space_and_removes_source(docker_root):
+    memory = docker_root / "volumes" / "omega-memory"
+    (memory / "workflow_space" / "research" / "old-plan").mkdir(parents=True)
+    (memory / "workflow_space" / "research" / "old-plan" / "02_plan.md").write_text("old plan\n")
+    (memory / "workflow" / "space" / "research" / "new-plan").mkdir(parents=True)
+    (memory / "workflow" / "space" / "research" / "new-plan" / "02_plan.md").write_text("new plan\n")
+
+    result = _launcher(docker_root, "start", "-d", IMAGE)
+
+    assert result.returncode == 0, result.stderr
+    assert not (memory / "workflow_space").exists()
+    assert _read(memory / "workflow" / "space" / "research" / "old-plan" / "02_plan.md") == "old plan\n"
+    assert _read(memory / "workflow" / "space" / "research" / "new-plan" / "02_plan.md") == "new plan\n"
+
+
+def test_start_merges_legacy_workflow_space_without_overwriting_existing_files(docker_root):
+    memory = docker_root / "volumes" / "omega-memory"
+    (memory / "workflow_space" / "research" / "old-plan").mkdir(parents=True)
+    (memory / "workflow_space" / "research" / "old-plan" / "02_plan.md").write_text("old plan\n")
+    (memory / "workflow_space" / "research" / "shared").mkdir(parents=True)
+    (memory / "workflow_space" / "research" / "shared" / "01_theory.md").write_text("legacy theory\n")
+    (memory / "workflow_space" / "research" / "shared" / "02_plan.md").write_text("legacy plan\n")
+
+    (memory / "workflow" / "space" / "research" / "shared").mkdir(parents=True)
+    (memory / "workflow" / "space" / "research" / "shared" / "02_plan.md").write_text("current plan\n")
+
+    result = _launcher(docker_root, "start", "-d", IMAGE)
+
+    assert result.returncode == 0, result.stderr
+    assert _read(memory / "workflow" / "space" / "research" / "old-plan" / "02_plan.md") == "old plan\n"
+    assert _read(memory / "workflow" / "space" / "research" / "shared" / "01_theory.md") == "legacy theory\n"
+    assert _read(memory / "workflow" / "space" / "research" / "shared" / "02_plan.md") == "current plan\n"
+    assert _read(memory / "workflow_space" / "research" / "shared" / "02_plan.md") == "legacy plan\n"
+    assert not (memory / "workflow_space" / "research" / "old-plan").exists()
+    assert "was not overwritten" in result.stderr
+
+
+def test_first_start_migrates_workflow_space_from_omegaclaw_volume(docker_root):
+    old = _install_omegaclaw(docker_root)
+    (old / "workflow_space" / "research" / "legacy-study").mkdir(parents=True)
+    (old / "workflow_space" / "research" / "legacy-study" / "02_plan.md").write_text("from omegaclaw\n")
+
+    result = _launcher(docker_root, "start", "-d", IMAGE)
+
+    assert result.returncode == 0, result.stderr
+    new = docker_root / "volumes" / "omega-memory"
+    assert not (new / "workflow_space").exists()
+    assert _read(new / "workflow" / "space" / "research" / "legacy-study" / "02_plan.md") == "from omegaclaw\n"
+    assert _read(old / "workflow_space" / "research" / "legacy-study" / "02_plan.md") == "from omegaclaw\n"
+
+
+@pytest.mark.parametrize("link_path", ["workflow_space", "workflow", "workflow/space"])
+def test_start_skips_workflow_space_migration_for_symlinks(docker_root, link_path):
+    memory = docker_root / "volumes" / "omega-memory"
+    memory.mkdir()
+    outside = docker_root.parent / "outside-target"
+    outside.mkdir()
+    (outside / "marker.txt").write_text("outside\n")
+
+    if link_path != "workflow_space":
+        (memory / "workflow_space" / "research" / "study").mkdir(parents=True)
+        (memory / "workflow_space" / "research" / "study" / "02_plan.md").write_text("legacy\n")
+    link = memory / link_path
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(outside, target_is_directory=True)
+
+    result = _launcher(docker_root, "start", "-d", IMAGE)
+
+    assert result.returncode == 0, result.stderr
+    assert "WARNING:" in result.stderr
+    assert _read(outside / "marker.txt") == "outside\n"
+    assert not (outside / "research").exists()
+    if link_path != "workflow_space":
+        assert _read(memory / "workflow_space" / "research" / "study" / "02_plan.md") == "legacy\n"

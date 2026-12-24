@@ -8,20 +8,21 @@
 !(import! &self ./plugins/workflow/workflow)
 !(import! &self ../plugins/workflow/skill_catalog.py)
 
-; The workflows in tests/res/workflows stand in for the instructions directory,
-; so workflow-load-instructions sees the broken and oversized fixtures.
-(= (pluginWorkflowInstructionsDir) (joinPath ((projectRootDirectory) "tests" "res" "workflows")))
+; The workflows in tests/res/workflows stand in for the skills directory,
+; so workflow-load-skills sees the broken and oversized fixtures.
+(= (pluginWorkflowCoreSkillsDir) (joinPath ((projectRootDirectory) "tests" "res" "workflows")))
+(= (pluginWorkflowCustomSkillsDir) (joinPath ((projectRootDirectory) "tests" "res" "no-custom-skills")))
 
 (= (send $msg) ())
 
 !(change-state! &workflow_active_name "")
 
 (= (load-error $name)
-   (let $res (collapse (workflow-load-instructions $name))
+   (let $res (collapse (workflow-load-skills $name))
      (if (= (cons (cons Error (cons $_ ($message))) ()) $res) $message "")))
 
-(= (active-instructions-count)
-   (let $all (collapse (match &self (= (prompt-extension workflow_active_instructions) $text) $text))
+(= (active-skills-count)
+   (let $all (collapse (match &self (= (prompt-extension workflow_active_skills) $text) $text))
      (if (== $all ()) 0 1)))
 
 ; a workflow that is not listed is refused with the reason, and nothing is loaded
@@ -30,4 +31,4 @@
 !(test (contains-text (load-error no-frontmatter) "does not start with YAML frontmatter") True)
 !(test (contains-text (load-error legacy-description) "description.txt is no longer read") True)
 !(test (get-state &workflow_active_name) "")
-!(test (active-instructions-count) 0)
+!(test (active-skills-count) 0)
