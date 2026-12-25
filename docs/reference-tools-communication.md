@@ -51,7 +51,7 @@ A string. Empty if nothing new has arrived.
 The loop calls `receive` itself:
 
 ```metta
-(let $msgrcv (string-safe (repr (receive))) ...)
+(let $msgrcv (repr (receive)) ...)
 ```
 
 ### Notes / Limits

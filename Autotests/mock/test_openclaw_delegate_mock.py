@@ -134,6 +134,10 @@ def test_delegate_isolated_and_success_mock(llm, comm, gateway):
             c.fail("history", "OPENCLAW_RESULT vanished from history")
         if not HISTORY_BLOCK_RE.search(history[:idx]):
             c.fail("history", "the record is not inside a timestamped block; episodes would miss it")
+        after_record = history[idx:]
+        close_idx = after_record.find("\n)")
+        if close_idx == -1 or not after_record[close_idx:].startswith("\n)\n"):
+            c.fail("history", "OPENCLAW_RESULT block did not end with a newline before the next record")
         c.ok("history", "record sits in a well-formed timestamped block")
 
         c.done()

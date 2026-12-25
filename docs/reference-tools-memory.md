@@ -30,7 +30,6 @@ or the ChromaDB write raises an exception.
 ```
 
 ### Notes / Limits
-- Text is passed through `string-safe` before embedding, which escapes newlines, quotes, and apostrophes.
 - Embedding provider is selected by `embeddingprovider`, the model by `embeddingModel`.
 - Nothing deduplicates automatically — repeated `remember` calls store multiple items.
 

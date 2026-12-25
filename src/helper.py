@@ -16,6 +16,74 @@ logger = get_logger(__name__)
 
 TS_RE = re.compile(r'^\("(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})"')
 
+_HISTORY_LINE_ESCAPES = str.maketrans({
+    "\r": "\\r",
+    "\n": "\\n",
+    "\x0b": "\\u000b",
+    "\x0c": "\\f",
+    "\x1c": "\\u001c",
+    "\x1d": "\\u001d",
+    "\x1e": "\\u001e",
+    "\x85": "\\u0085",
+    "\u2028": "\\u2028",
+    "\u2029": "\\u2029",
+})
+
+
+def _escape_history_line(text) -> str:
+    """Keep a pre-serialized history field on a single line without altering quotes."""
+    return normalize_string(text).translate(_HISTORY_LINE_ESCAPES)
+
+
+def format_history_string(text) -> str:
+    """Serialize a plain string field as a single-line double-quoted literal."""
+    return json.dumps(normalize_string(text), ensure_ascii=False).translate(_HISTORY_LINE_ESCAPES)
+
+
+def _as_bool(value) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in ("true", "1", "yes")
+    return bool(value)
+
+
+def format_history_record(
+    timestamp,
+    last_message,
+    response_sexpr,
+    has_new_message,
+    error_sexpr="",
+) -> str:
+    """Format one timestamped history.metta S-expression record.
+
+    Plain string fields (`timestamp`, `last_message`) are JSON-quoted with
+    `ensure_ascii=False` so quotes, backslashes, and line breaks remain inside
+    a single-line string literal. Pre-serialized S-expression fields
+    (`response_sexpr`, `error_sexpr`, formatted by `format_history_sexpr`)
+    keep their string escaping and still escape any raw line breaks as a
+    safeguard.
+    """
+    lines = [f"({format_history_string(timestamp)}"]
+    if _as_bool(has_new_message):
+        lines.append(f' "HUMAN_MESSAGE: " {format_history_string(last_message)}')
+    lines.append(f" {_escape_history_line(response_sexpr)}")
+    if error_sexpr:
+        err = _escape_history_line(error_sexpr)
+        if err:
+            lines.append(f" ERROR_FEEDBACK: {err}")
+    lines.append(")")
+    return "\n".join(lines)
+
+
+def format_history_note(timestamp, text) -> str:
+    """Format one timestamped history.metta S-expression carrying a plain text note."""
+    return "\n".join([
+        f"({format_history_string(timestamp)}",
+        f" {format_history_string(text)}",
+        ")",
+    ])
+
 def extract_timestamp(line):
     m = TS_RE.search(line)
     if not m:
