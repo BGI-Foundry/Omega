@@ -270,13 +270,17 @@ def router_function_name(router):
     return f"{router}-LLM-ROUTER"
 
 
-def llmRequestContentsNormalized(request):
+def llmRequestContentsNormalized(request, previous=None):
     """Prefix user/assistant/tool contents with segment_<role>, join, replace [](),.: with spaces, and lowercase."""
+    messages = request.messages
+    if not utils.no_value(previous):
+        # Route on fresh results and the current input only. The model still sees full history.
+        messages = pendingToolResults(previous) + messages[-1:]
     # System messages are intentionally omitted from normalized contents.
     # If role "system" becomes relevant it can be included, type = LLMMessage
     contents = [
         f"segment_{message.role} {message.content}"
-        for message in request.messages
+        for message in messages
         if (type(message) is LLMMessage and message.role == "user")
         or (type(message) is LLMToolCallMessage and message.role == "assistant")
         or (type(message) is LLMToolCallResponseMessage and message.role == "tool")

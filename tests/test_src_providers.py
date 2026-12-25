@@ -351,6 +351,26 @@ def _batch(*items):
             *(llmToolCallResponseMessage("tool", key, value) for key, value in items)]
 
 
+@pytest.mark.parametrize("count", [1, 8, 9])
+def test_router_sees_only_fresh_results_while_model_keeps_history(count):
+    older = _batch(("old", "ALERT_FAILED"))
+    fresh = _batch(*[(str(i), f"result-{i}") for i in range(count)])
+    previous = older + fresh
+    current = llmRequestMessage("user", "next")
+    request = _request(retainToolHistory(previous, 30000) + [current])
+
+    assert llmRequestContentsNormalized(request, previous) == _normalized(*fresh[1:], current)
+    assert request.messages[1:] == previous + [current]
+
+
+def test_empty_reply_does_not_route_on_a_retained_failure():
+    previous = _batch(("old", "ALERT_FAILED")) + [llmRequestMessage("user", "continue")]
+    request = _request(retainToolHistory(previous, 30000) + [llmRequestMessage("user", "next")])
+
+    assert llmRequestContentsNormalized(request, previous) == "segment_user next"
+    assert _tool_results(request) == [("old", "ALERT_FAILED")]
+
+
 def test_tool_history_evicts_whole_turns_when_no_preview_fits():
     first, second, third = (_batch((key, key * 1000)) for key in ("a", "b", "c"))
     history = first + second + third

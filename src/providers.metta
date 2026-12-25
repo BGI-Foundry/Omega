@@ -27,13 +27,16 @@
               (llmProviderField $key (cdr-atom $fields))))))
 
 (= (llmProviderChat $request $router)
+   (llmProviderChat $request $router none))
+
+(= (llmProviderChat $request $router $previous)
    (if (py-call (utils.no_value $router))
       ; if no router is being used, Omega will utilize a router catalog with only a "routine" LLM.
       (py-call (providers.llmProviderChat $request "routine"))
       ; else there is a router being used...
       (let* 
         (
-         ($prompt_contents_normalized (py-call (providers.llmRequestContentsNormalized $request)))
+         ($prompt_contents_normalized (py-call (providers.llmRequestContentsNormalized $request $previous)))
          ($router_name (py-call (providers.router_function_name $router)))
          ($router_function (sread $router_name))
          ($tier ($router_function $prompt_contents_normalized))
