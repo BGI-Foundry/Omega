@@ -78,6 +78,15 @@
    (let $episodic (get-state &messages_all)
      (change-state! &messages_all (py-call (utils.listAppend $episodic $item)))))
 
+(= (prepareToolHistory $msgnew)
+   (change-state! &messages_all
+       (if $msgnew (py-call (providers.pendingToolResults (messagesGet)))
+           (py-call (providers.retainToolHistory (messagesGet) (maxHistory))))))
+
+; Before idle, carry only this response's tool calls and results into the next wake.
+(= (beginToolResults)
+   (if (== (get-state &loops) 1) (messagesClear) ()))
+
 (= (noNewInputMessage)
    "[NO NEW USER INPUT. CONTINUE ANY UNFINISHED USER REQUEST; OTHERWISE CONTINUE AUTONOMOUS WORK. DO NOT REPEAT THE PREVIOUS RESPONSE. ONLY USE send TO ANSWER AN UNFINISHED REQUEST, FOR GENUINELY NEW INFORMATION, OR WHEN USER INPUT IS NEEDED.]")
 
@@ -112,10 +121,13 @@
                                        ($_ (change-state! &nextWakeAt (+ (get_time) (wakeupInterval))))
                                        ($_ (log INFO "loop" $lastmessage))
                                        ($system (llmRequestMessage role "system" content $prompt))
+                                       ; Capture pending results before trimming can expose an older turn.
+                                       ($previous (messagesGet))
+                                       ($_ (prepareToolHistory $msgnew))
                                        ($_ (messagesAppend (llmRequestMessage role "user" content $lastmessage)))
                                        ($request (llmRequest $system (messagesGet) (maxOutputToken) (reasoningMode) (collectTools)))
                                        ($_ (log INFO "loop" (REQUEST: (py-str ($request)))))
-                                       ($response (llmProviderChat $request (router)))
+                                       ($response (llmProviderChat $request (router) $previous))
                                        ($_ (log INFO "loop" (RESPONSE: (py-str ($response)))))
                                        ($notice (llmLimitNotice $response))
                                        ($_ (if (> (string_length $notice) 0) (notify $notice) _))
@@ -123,7 +135,7 @@
                                        ($resp (catch (sread $respstr)))
                                        ($_ (log INFO "loop" (RESPONSE: $resp)))
                                        ($_ (change-state! &error ()))
-                                       ($_ (messagesClear))
+                                       ($_ (beginToolResults))
                                        ($sexpr (if (HandleError (quote $resp) $error)
                                                  $error
                                                  (progn (if (llmResponseIsEmpty $response)
