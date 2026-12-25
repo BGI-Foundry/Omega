@@ -46,7 +46,7 @@ Each item is the triplet:
 ```
 
 - `timestamp` — produced by `get_time_as_string`, format `"%Y-%m-%d %H:%M:%S"`.
-- `atom` — the raw string, post-`string-safe` (escapes `"`, newlines, `'`).
+- `atom` — the raw string as passed to `remember`.
 - `embedding` — vector from `embed $str`, dispatching on `embeddingprovider`:
   - `Local` → `lib_llm_ext.useLocalEmbedding`.
   - Cloud providers → `rag.cloud_embed`.
