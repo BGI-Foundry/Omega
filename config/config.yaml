@@ -111,6 +111,9 @@ TG_POLL_TIMEOUT: 20
 WS_URL: ""
 # Optional bearer token sent as `Authorization: Bearer <token>`.
 WS_TOKEN: ""
+# Maximum inbound WebSocket message size in bytes, including the JSON envelope.
+# Use a positive integer. Missing or invalid values default to 524288 (512 KiB).
+ws_max_inbound_bytes: 524288
 
 # Mock channel
 # Enabled with commchannel: test
@@ -181,3 +184,10 @@ openClawEnabled: disabled
 # See plugins/openclaw/README.md.
 openClawURL: "http://172.17.0.1:18789"
 openClawAgent: "main"
+
+# LLM Router Catalog. Specify "default" for the default router found in the plugins directory.
+router: ""
+
+# Specify the location of a router catalog in JSON format. 
+# Utilize the format described in the default router plugin README.
+routerCatalogFile: ""
