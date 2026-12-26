@@ -385,13 +385,54 @@ def _initialize_bot_identity():
     return True
 
 
+# A message normally carries one of these. An animation also sets `document`, so
+# `animation` comes first.
+_ATTACHMENT_KINDS = (
+    "animation",
+    "document",
+    "photo",
+    "audio",
+    "voice",
+    "video",
+    "video_note",
+    "sticker",
+    "paid_media",
+)
+
+
+def _describe_attachment(message: dict) -> str:
+    """Return a one-line marker for the attachment of a message, or "" if it has none.
+
+    The file is not downloaded, and the marker says so: the agent must not act as if it
+    had seen the content. The format is modelled on the Slack channel.
+    """
+    for kind in _ATTACHMENT_KINDS:
+        attachment = message.get(kind)
+        if not attachment:
+            continue
+        if kind == "photo":
+            # The same picture in several sizes, the largest one last.
+            attachment = attachment[-1]
+        details = [attachment.get("file_name") or kind]
+        if attachment.get("mime_type"):
+            details.append(attachment["mime_type"])
+        if attachment.get("file_size"):
+            details.append(f"{attachment['file_size']} bytes")
+        # The sender chooses the file name and the MIME type; keep the marker on one line.
+        description = " ".join(" | ".join(details).split())
+        return f"[ATTACHMENT: {description} | not downloaded]"
+    return ""
+
+
 def _process_update(update):
     message = update.get("message") or update.get("edited_message")
     if not isinstance(message, dict):
         return
 
-    text = message.get("text")
-    if not text:
+    # A message with an attachment has no `text`; the words of the user are in `caption`.
+    text = message.get("text") or message.get("caption") or ""
+    attachment = _describe_attachment(message)
+    if not text and not attachment:
         return
 
     chat = message.get("chat") or {}
@@ -408,7 +449,8 @@ def _process_update(update):
 
     if state == "allow":
         _flush_deferred_default_outbox()
-        _enqueue_message(f"{display_name}: {text}", chat_id, message_id)
+        body = "\n".join(part for part in (text, attachment) if part)
+        _enqueue_message(f"{display_name}: {body}", chat_id, message_id)
     elif state == "auth_bound":
         send_message(
             f"Authentication successful. {display_name} is now the bot owner. "
