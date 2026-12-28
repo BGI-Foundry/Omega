@@ -728,6 +728,7 @@ help() {
     echo -e "\t--memory-mode overwrite|append import mode (default: overwrite)"
     echo -e "\t--only-history restore history only"
     echo -e "\t--only-vector restore long-term memory only"
+    echo -e "\t--only-skills restore custom skills and workflow space only"
 }
 
 require_option_value() {
@@ -760,6 +761,7 @@ options() {
     memory_import_mode="overwrite"
     memory_import_only_history=0
     memory_import_only_vector=0
+    memory_import_only_skills=0
     memory_export_enabled=0
 
     if [[ "$#" -eq 0 ]]; then
@@ -823,6 +825,10 @@ options() {
                 ;;
             --only-vector)
                 memory_import_only_vector=1
+                shift
+                ;;
+            --only-skills)
+                memory_import_only_skills=1
                 shift
                 ;;
             --version|-v) version; exit 0;;
@@ -914,13 +920,12 @@ options() {
         validate_memory_archive_name "${memory_import_file}" "--memory-import" || return 1
     fi
 
-    if [[ "${memory_import_only_history}" == "1" && "${memory_import_only_vector}" == "1" ]]; then
-        echo "--only-history and --only-vector cannot be combined" >&2
+    if (( memory_import_only_history + memory_import_only_vector + memory_import_only_skills > 1 )); then
+        echo "--only-history, --only-vector and --only-skills cannot be combined" >&2
         return 1
     fi
-    if [[ -z "${memory_import_file}" &&
-          ( "${memory_import_only_history}" == "1" ||
-            "${memory_import_only_vector}" == "1" ) ]]; then
+    if [[ -z "${memory_import_file}" ]] &&
+       (( memory_import_only_history + memory_import_only_vector + memory_import_only_skills > 0 )); then
         echo "Import component flags require --memory-import" >&2
         return 1
     fi
@@ -993,7 +998,7 @@ migrate_omegaclaw_memory() {
     fi
     if [ -n "${memory_import_file}" ]; then
         if [ "${old_state}" = "interrupted" ]; then
-            if [[ "${memory_import_only_history}" == "1" || "${memory_import_only_vector}" == "1" || "${memory_import_mode}" == "append" ]]; then
+            if [[ "${memory_import_only_history}" == "1" || "${memory_import_only_vector}" == "1" || "${memory_import_only_skills}" == "1" || "${memory_import_mode}" == "append" ]]; then
                 echo "The last copy from ${old_volume} did not finish, keeping ${new_volume} for the memory import"
             else
                 echo "The last copy from ${old_volume} did not finish, the memory import replaces it"
@@ -1244,6 +1249,65 @@ sync_omega_prompts() {
         fi'
 }
 
+migrate_workflow_space() {
+    docker volume inspect omega-memory >/dev/null 2>&1 || return 0
+    docker run --rm --user 65534:65534 --network none --entrypoint sh \
+        --volume omega-memory:/target "${image}" -c '
+        set -e
+        legacy="/target/workflow_space"
+        workflow_dir="/target/workflow"
+        target="$workflow_dir/space"
+
+        if [ ! -e "$legacy" ] && [ ! -L "$legacy" ]; then
+            exit 0
+        fi
+        if [ -L "$legacy" ] || [ ! -d "$legacy" ]; then
+            echo "WARNING: Legacy workflow_space is not a regular directory; skipping migration." >&2
+            exit 0
+        fi
+        if [ -L "$workflow_dir" ] || { [ -e "$workflow_dir" ] && [ ! -d "$workflow_dir" ]; }; then
+            echo "WARNING: Target workflow directory is not a regular directory; keeping workflow_space untouched." >&2
+            exit 0
+        fi
+        if [ -L "$target" ] || { [ -e "$target" ] && [ ! -d "$target" ]; }; then
+            echo "WARNING: Target workflow/space is not a regular directory; keeping workflow_space untouched." >&2
+            exit 0
+        fi
+
+        mkdir -p "$workflow_dir"
+        if [ ! -e "$target" ]; then
+            mv "$legacy" "$target"
+            exit 0
+        fi
+        if [ -z "$(ls -A "$target")" ]; then
+            rmdir "$target"
+            mv "$legacy" "$target"
+            exit 0
+        fi
+
+        merge_dir() {
+            local src dst item name dest
+            src="$1"
+            dst="$2"
+            for item in "$src"/* "$src"/.[!.]* "$src"/..?*; do
+                [ -e "$item" ] || [ -L "$item" ] || continue
+                name=${item##*/}
+                dest="$dst/$name"
+                if [ ! -e "$dest" ] && [ ! -L "$dest" ]; then
+                    mv "$item" "$dest"
+                elif [ ! -L "$item" ] && [ -d "$item" ] && [ ! -L "$dest" ] && [ -d "$dest" ]; then
+                    merge_dir "$item" "$dest"
+                    rmdir "$item" 2>/dev/null || true
+                else
+                    echo "WARNING: Keeping existing workflow/space/${dest#"$target"/}; legacy workflow_space/${item#"$legacy"/} was not overwritten." >&2
+                fi
+            done
+        }
+
+        merge_dir "$legacy" "$target"
+        rmdir "$legacy" 2>/dev/null || true'
+}
+
 ltm_precheck() {
     docker run --rm \
         --user 65534:65534 \
@@ -1373,10 +1437,13 @@ if sys.argv[1]:
             -e "MEMORY_IMPORT_MODE=${memory_import_mode}"
         )
         if [[ "${memory_import_only_history}" == "1" ]]; then
-            memory_import_env+=(-e MEMORY_IMPORT_NO_VECTOR=1)
+            memory_import_env+=(-e MEMORY_IMPORT_NO_VECTOR=1 -e MEMORY_IMPORT_NO_SKILLS=1)
         fi
         if [[ "${memory_import_only_vector}" == "1" ]]; then
-            memory_import_env+=(-e MEMORY_IMPORT_NO_HISTORY=1)
+            memory_import_env+=(-e MEMORY_IMPORT_NO_HISTORY=1 -e MEMORY_IMPORT_NO_SKILLS=1)
+        fi
+        if [[ "${memory_import_only_skills}" == "1" ]]; then
+            memory_import_env+=(-e MEMORY_IMPORT_NO_HISTORY=1 -e MEMORY_IMPORT_NO_VECTOR=1)
         fi
     fi
 
@@ -1406,6 +1473,7 @@ if sys.argv[1]:
     docker rm -f omega 2>/dev/null || true
 
     sync_omega_prompts || return 1
+    migrate_workflow_space || return 1
 
     ltm_precheck || echo "WARNING: Memory profile check could not be completed." >&2
 

@@ -347,3 +347,68 @@ def test_research_io_rejects_a_symlink_at_the_workflow_boundary(tmp_path, target
     assert fileio.read_research_instructions(memory, workflow, "study", "topic.txt")[0] == "error"
     assert (project / "topic.txt").read_text(encoding="utf-8") == "Fixture"
     assert not (target / "research" / "new-study").exists()
+
+
+def test_prepare_and_validate_custom_skills_directory_under_memory(tmp_path):
+    memory = tmp_path / "memory"
+    memory.mkdir()
+    custom = memory / "workflow" / "custom-skills"
+
+    assert fileio.custom_skills_directory_safe(memory, custom) is False
+    assert fileio.prepare_custom_skills_directory(memory, custom) is True
+    assert custom.is_dir()
+    assert fileio.custom_skills_directory_safe(memory, custom) is True
+
+
+@pytest.mark.parametrize("link_target", ["workflow", "workflow/custom-skills"])
+def test_custom_skills_directory_rejects_symlinks_under_memory(tmp_path, link_target):
+    memory = tmp_path / "memory"
+    memory.mkdir()
+    outside = tmp_path / "outside-skills"
+    outside.mkdir()
+    link = memory / link_target
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(outside, target_is_directory=True)
+    custom = memory / "workflow" / "custom-skills"
+
+    assert fileio.prepare_custom_skills_directory(memory, custom) is False
+    assert fileio.custom_skills_directory_safe(memory, custom) is False
+
+
+def test_custom_skills_directory_allows_regular_external_dir_and_rejects_symlink(tmp_path):
+    memory = tmp_path / "memory"
+    memory.mkdir()
+    external = tmp_path / "external-skills"
+    linked = tmp_path / "linked-external-skills"
+    linked.symlink_to(external, target_is_directory=True)
+
+    assert fileio.prepare_custom_skills_directory(memory, external) is True
+    assert fileio.custom_skills_directory_safe(memory, external) is True
+    assert fileio.prepare_custom_skills_directory(memory, linked) is False
+    assert fileio.custom_skills_directory_safe(memory, linked) is False
+
+
+def test_custom_skills_directory_expands_tilde_and_checks_symlinks_under_memory(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    memory = tmp_path / "memory"
+    memory.mkdir()
+    outside = tmp_path / "outside-skills"
+    outside.mkdir()
+    (memory / "workflow").symlink_to(outside, target_is_directory=True)
+
+    assert fileio.prepare_custom_skills_directory(memory, "~/memory/workflow/custom-skills") is False
+    assert fileio.custom_skills_directory_safe(memory, "~/memory/workflow/custom-skills") is False
+    assert not (outside / "custom-skills").exists()
+
+
+def test_custom_skills_directory_does_not_create_under_missing_or_broken_memory_dir(tmp_path):
+    missing_memory = tmp_path / "missing-memory"
+    dangling_memory = tmp_path / "dangling-memory"
+    dangling_memory.symlink_to(tmp_path / "nonexistent-target", target_is_directory=True)
+
+    for memory in (missing_memory, dangling_memory):
+        custom = memory / "workflow" / "custom-skills"
+        assert fileio.prepare_custom_skills_directory(memory, custom) is False
+        assert fileio.custom_skills_directory_safe(memory, custom) is False
+    assert not missing_memory.exists()
+    assert not (tmp_path / "nonexistent-target").exists()
