@@ -4,7 +4,7 @@ chromadb==1.5.9
 openai==2.38.0
 transformers==5.25.0
 sentence-transformers==5.6.0
-import-kb==0.2.5
+import-kb==0.2.6
 py-landlock==0.1.1
 pyyaml==6.0.3
 ddgs==9.14.4

@@ -43,6 +43,7 @@ def test_append_import_without_only_flags_keeps_memory_on_new_volume_after_inter
     ("--memory-mode", "append"),
     ("--only-history",),
     ("--only-vector",),
+    ("--only-skills",),
     ("--memory-mode", "overwrite"),
 ])
 def test_import_removes_running_copy_container_before_starting_the_agent(docker_root, tmp_path, flags):
