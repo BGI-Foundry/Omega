@@ -44,18 +44,19 @@
 ; - also holds them while the agent is idle. Reading the Python side is the
 ; only safe direction: the worker threads never touch the atomspace.
 ;
-; append-file rather than appendToHistory/library: this plugin's own
+; append-file-raw rather than appendToHistory/library: this plugin's own
 ; definitions live in the plugin's own MeTTa space (src/plugin.metta),
 ; library's file-spec resolves against whichever space an
 ; evaluation started from - it does not find the Omega alias
-; reached this way. append-file takes a plain path and has no such
-; dependency, so the path is built with projectRootDirectory/joinPath
-; (same as pluginWorkflowInstructionsDir in workflow.metta) instead of
-; going through library.
+; reached this way. append-file-raw takes a plain path, writes a trailing
+; newline (matching appendToHistory so the next record stays line-anchored
+; for TS_RE / around_time), and creates history.metta if missing. The path
+; is built with projectRootDirectory/joinPath (same as
+; pluginWorkflowInstructionsDir in workflow.metta) instead of library.
 (= (openclaw-collect-results $iteration)
     (let $results (repr (py-call (openclaw.take_completed)))
         (if (> (string_length $results) 0)
-            (append-file
+            (append-file-raw
                 (joinPath ((projectRootDirectory) "memory" "history.metta"))
-                (swrite ((get_time_as_string) (newline) $results (newline))))
+                (formatHistoryNote (get_time_as_string) $results))
             ())))
