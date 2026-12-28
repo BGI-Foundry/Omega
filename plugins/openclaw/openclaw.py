@@ -182,8 +182,8 @@ def take_completed() -> str:
 def _record(task_id: str, message: str, result: str) -> str:
     """Render one finished delegation as a single history line.
 
-    Plain `key=value` text rather than JSON: the record is written through
-    `swrite`, which doubles embedded quotes and would mangle a JSON envelope.
+    Plain `key=value` text rather than JSON: records are written as single-line
+    notes through `formatHistoryNote` and matched directly by history helpers.
 
     Args:
         task_id (str): Identifier the agent saw on acceptance.
@@ -211,7 +211,7 @@ def _record(task_id: str, message: str, result: str) -> str:
 
 
 def _flatten(text: str, limit: int) -> str:
-    """Collapse text to one quote-free line that survives `swrite`.
+    """Collapse text to one quote-free line for compact history records.
 
     Args:
         text (str): Arbitrary text coming from the Gateway or the agent.

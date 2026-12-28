@@ -32,6 +32,8 @@
 (= (string-replace $str $a $b)
    (atomic_list_concat (split_string $str $a "") $b))
 
+; DEPRECATED: Retained for backwards compatibility only. Do not use for new code;
+; raw strings are passed directly to Python/JSON providers without synthetic tokens.
 (= (string-safe $str)
    (string-replace (string-replace (string-replace $str "\"\"" "_quote_") "\n" "_newline_") "'" "_apostrophe_"))
 
