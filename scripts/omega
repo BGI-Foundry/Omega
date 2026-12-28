@@ -714,6 +714,7 @@ help() {
     echo -e "\t-u <LLM API url> set LLM API URL for the OpenAIAPI provider"
     echo -e "\t-g <OpenClaw Gateway url> enable the openclaw plugin against this Gateway"
     echo -e "\t              Pass the Gateway token via OMEGA_OPENCLAW_TOKEN"
+    echo -e "\t              HTTP outside loopback requires OMEGA_OPENCLAW_ALLOW_INSECURE_HTTP=1"
     echo -e "\t-c <IRC channel> set IRC channel"
     echo -e "\t-t <channel type> set communication channel type: irc|telegram|slack|websocket|test"
     echo -e "\t-d <Docker image> set Docker image name (default omega:latest)"
@@ -1427,6 +1428,7 @@ if sys.argv[1]:
             -e "TG_BOT_TOKEN=${TG_BOT_TOKEN:-}"
             -e "SL_BOT_TOKEN=${SL_BOT_TOKEN:-}"
             -e "OMEGA_OPENCLAW_TOKEN=${OMEGA_OPENCLAW_TOKEN:-}"
+            -e "OMEGA_OPENCLAW_ALLOW_INSECURE_HTTP=${OMEGA_OPENCLAW_ALLOW_INSECURE_HTTP:-0}"
             -e OMEGA_AUTH_SECRET="$OMEGA_AUTH_SECRET"
             -e IMPORT_KB_ON_START="${IMPORT_KB_ON_START:-0}"
             ${memory_import_env[@]+"${memory_import_env[@]}"}

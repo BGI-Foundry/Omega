@@ -42,9 +42,9 @@ for arg in "$@"; do
   if [[ "$arg" == MM_URL=* ]]; then
     MM_URL=$(nginx_url "${arg#*=}")
   fi
-  # URL to redirect OpenClaw Gateway requests
+  # Validate the actual upstream before Nginx can attach the OpenClaw token.
   if [[ "$arg" == openclaw_url=* ]]; then
-    OPENCLAW_URL=$(nginx_url "${arg#*=}")
+    OPENCLAW_URL=$(python3 -I "${OMEGA_DIR}/plugins/openclaw/transport.py" "${arg#*=}")
   fi
 done
 export EMBEDDING_PROVIDER EMBEDDING_MODEL MM_URL OPENCLAW_URL
