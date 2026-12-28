@@ -3,8 +3,8 @@
 Workflow loading plugin allows loading skills written in the [Agent Skills
 format](https://agentskills.io/specification). A skill is a directory with a
 `SKILL.md` file, and this plugin refers to a skill as a workflow. Each workflow
-consists of a `SKILL.md` file and optionally a `skill.metta` file which
-contains the implementation of the related tools in MeTTa language.
+consists of a `SKILL.md` file and a `skill.metta` file which contains the
+implementation of the related tools in MeTTa language.
 
 [Research workflow](./core-skills/research-workflow) is a ready-to-use example
 of the workflow. One can try it starting the agent and asking it doing a
@@ -70,9 +70,9 @@ file. That file is no longer read: move its text into the `description` field.
 A workflow that still has `description.txt` and no valid description is
 skipped with an error that says so.
 
-`skill.metta` (optional) contains the list of tools which the workflow adds
-while it is active and additional MeTTa functions which are mentioned in
-`SKILL.md` file.
+`skill.metta` (required, may be empty) contains the list of tools which the
+workflow adds while it is active and additional MeTTa functions which are
+mentioned in `SKILL.md` file.
 
 Tool descriptions are added as high-level expressions. Each such expression
 adds one tool to the Omega. First atom of the expression is `skill` symbol
