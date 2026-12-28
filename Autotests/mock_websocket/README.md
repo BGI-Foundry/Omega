@@ -82,7 +82,7 @@ Unit tests (no container required):
 
 ```
 cd Autotests
-pytest -s -v mock_websocket/test_wschat_unit.py       # expect: 6 passed
+pytest -s -v mock_websocket/test_wschat_unit.py
 ```
 
 Integration tests (against the `-t websocket` container from step 3):
@@ -111,6 +111,8 @@ In-process tests of `channels/wschat.py`, driving its pure functions directly:
 no container, no `websockets` library. This is the CI regression entry — it runs
 on every PR in the same job as `test_comm` / `test_llm` / `test_rpc`.
 
+- `test_connect_client_max_size` — checks the inbound byte limit passed to the
+  client for missing, custom and invalid settings.
 - `test_enqueue_join_and_last_seen` — three `user_message` frames drain as
   `A | B | C`; `last_seen_seq` advances to 3; a second drain is empty.
 - `test_dedup_by_last_seen_seq` — frames with `seq <= last_seen_seq` are dropped.

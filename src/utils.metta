@@ -32,8 +32,19 @@
 (= (string-replace $str $a $b)
    (atomic_list_concat (split_string $str $a "") $b))
 
+; DEPRECATED: Retained for backwards compatibility only. Do not use for new code;
+; raw strings are passed directly to Python/JSON providers without synthetic tokens.
 (= (string-safe $str)
    (string-replace (string-replace (string-replace $str "\"\"" "_quote_") "\n" "_newline_") "'" "_apostrophe_"))
+
+; Omega-local copy of PeTTa's generic py-str behavior. Keeping it here avoids
+; importing lib_llm, whose import initializes the OpenAI client on affected
+; PeTTa revisions (OMEGA-612 / PeTTa#325).
+(= (py-str-helper () $output) $output)
+(= (py-str-helper (cons $head $tail) $output)
+   (let $next (py-call (operator.add $output (py-call (str $head))))
+     (py-str-helper $tail $next)))
+(= (py-str $items) (py-str-helper $items ""))
 
 (= (get_time_as_string)
    (progn (translatePredicate (format_time (Predicate (string $String)) "%Y-%m-%d %H:%M:%S" (get_time)))
@@ -105,3 +116,27 @@
    (progn
      (let $path (py-call (helper.joinPath $parts)) ())
      (swrite $path)))
+
+; Look up the configured model for the provider.
+; Needed for backward compatibility -- if user is not going to use a router catalog.
+(= (lookup_default_model $provider)
+   (let $key (case $provider
+                ((OpenAI openai_model)
+                 (Anthropic anthropic_model)
+                 (ASICloud asicloud_model)
+                 (ASIOne asione_model)
+                 (OpenRouter openrouter_model)
+                 (OpenAIAPI openaiapi_model)
+                 ($_ none)))
+      (py-call (config.config_get_by_key $key none))))
+
+; Needed for backward compatibility -- if user is not going to use a router catalog.
+(= (lookup_api_token_var $provider)
+   (case $provider
+      ((OpenAI OPENAI_API_KEY)
+       (Anthropic ANTHROPIC_API_KEY)
+       (ASICloud ASI_API_KEY)
+       (ASIOne ASIONE_API_KEY)
+       (OpenRouter OPENROUTER_API_KEY)
+       (OpenAIAPI OPENAIAPI_API_KEY)
+       ($_ ""))))

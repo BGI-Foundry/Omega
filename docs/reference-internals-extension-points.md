@@ -15,7 +15,9 @@ Full walkthrough: [tutorial-03-writing-a-custom-tool.md](./tutorial-03-writing-a
 
 ## Add a skill
 
-A skill is a directory in `plugins/workflow/instructions`, or in the directory set by `pluginWorkflowInstructionsDir`. Its `SKILL.md` is in the [Agent Skills](https://agentskills.io/specification) format: the `description` in its YAML frontmatter is what the agent sees in the list of workflows, and the Markdown after the frontmatter holds the instructions. The optional `skill.metta` declares the tools of the skill with `(skill ...)` entries and defines them. The workflow plugin lists the skill when the agent starts or after `workflow-refresh-list`, and the agent loads it with `workflow-load-instructions`. A skill whose frontmatter has no `description`, or that is too big for the prompt, is neither listed nor loaded. [plugins/workflow/README.md](../plugins/workflow/README.md) describes the files, and [research-workflow](../plugins/workflow/instructions/research-workflow) is a complete example. Full walkthrough: [tutorial-06-writing-a-custom-skill.md](./tutorial-06-writing-a-custom-skill.md).
+Each skill has its own directory. Omega ships core skills in `pluginWorkflowCoreSkillsDir` (default `plugins/workflow/core-skills`). Put custom skills in `pluginWorkflowCustomSkillsDir` (default `<memoryDirectory>/workflow/custom-skills`). A custom skill overrides a core skill with the same directory name.
+
+Its `SKILL.md` is in the [Agent Skills](https://agentskills.io/specification) format: the `description` in its YAML frontmatter is what the agent sees in the list of workflows, and the Markdown after the frontmatter holds the instructions. The optional `skill.metta` declares the tools of the skill with `(skill ...)` entries and defines them. The workflow plugin lists the skill when the agent starts or after `workflow-refresh-list`, and the agent loads it with `workflow-load-skills`. A skill whose frontmatter has no `description`, or that is too big for the prompt, is neither listed nor loaded. [plugins/workflow/README.md](../plugins/workflow/README.md) describes the files, and [research-workflow](../plugins/workflow/core-skills/research-workflow) is a complete example. Full walkthrough: [tutorial-06-writing-a-custom-skill.md](./tutorial-06-writing-a-custom-skill.md).
 
 ## Add a channel
 
@@ -46,7 +48,9 @@ To add a provider:
 
 ## Change the prompt
 
-The agent's identity and values are in `memory/prompt.txt`. The run-time prompt template that sandwiches it is in `getContext` in `src/loop.metta`. Edit carefully. The tool schemas tell the LLM how to call tools (see [reference-internals-tool-dispatch.md](./reference-internals-tool-dispatch.md)).
+The agent's identity and values are in `prompts/prompt.txt` (with optional provider/channel prompts in `prompts/prompt_*.txt`). The run-time prompt template that sandwiches it is in `getContext` in `src/loop.metta`. Edit carefully. The tool schemas tell the LLM how to call tools (see [reference-internals-tool-dispatch.md](./reference-internals-tool-dispatch.md)).
+
+In Docker, `/PeTTa/repos/Omega/prompts/` is baked into the image as `root:root` and read-only under Landlock. To iterate on prompts locally without rebuilding the image, bind-mount a local directory read-only: `-v /path/to/prompts:/PeTTa/repos/Omega/prompts:ro`.
 
 ## Change the embedding model
 
@@ -55,8 +59,8 @@ In `src/memory.metta`, the `embed` function dispatches on `embeddingprovider`:
 ```metta
 (= (embed $str)
    (if (== (embeddingprovider) Local)
-       (py-call (lib_llm_ext.useLocalEmbedding (string-safe $str)))
-       (py-call (rag.cloud_embed (string-safe $str)))))
+       (py-call (lib_llm_ext.useLocalEmbedding $str))
+       (py-call (rag.cloud_embed $str))))
 ```
 
 Any value other than `Local` is a provider id: the remote branch posts

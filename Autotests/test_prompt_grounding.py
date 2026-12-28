@@ -3,7 +3,7 @@
 from pathlib import Path
 
 
-PROMPT = Path(__file__).parents[1] / "memory" / "prompt_ASICloud.txt"
+PROMPT = Path(__file__).parents[1] / "prompts" / "prompt_ASICloud.txt"
 
 
 def test_asicloud_prompt_requires_verified_diagnostics():

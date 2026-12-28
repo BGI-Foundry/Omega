@@ -69,7 +69,7 @@ Build the image from the repository. It contains the GPU policy
 `profile/policy-gpu.yaml`; images released before the policy was added do not.
 
 ```sh
-git clone https://github.com/singnet/Omega.git
+git clone https://github.com/BGI-Foundry/Omega.git
 cd Omega
 docker build -t omega:gpu .
 ```

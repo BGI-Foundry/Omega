@@ -21,6 +21,7 @@ import sys
 from pathlib import Path
 
 MEMORY_PATH = "/PeTTa/repos/Omega/memory"
+PROMPTS_PATH = "/PeTTa/repos/Omega/prompts"
 root = Path(os.environ["FAKE_DOCKER_ROOT"])
 volumes = root / "volumes"
 containers = root / "containers"
@@ -163,6 +164,8 @@ if args[:1] == ["run"]:
             script = re.sub(re.escape(target) + r"(?=[/\"'\s;]|$)", str(volume(mounts[target])), script)
         if MEMORY_PATH not in mounts:
             script = script.replace(MEMORY_PATH, str(root / "image-memory"))
+        if PROMPTS_PATH not in mounts:
+            script = script.replace(PROMPTS_PATH, str(root / "image-prompts"))
         environment = os.environ.copy()
         environment["TMPDIR"] = str(root)
         if os.environ.get("FAKE_DOCKER_CP_FAILS") and {"omegaclaw-memory", "omega-memory"} <= sources:
@@ -196,10 +199,12 @@ def docker_root(tmp_path):
     image_memory = root / "image-memory"
     (image_memory / "chroma_db").mkdir(parents=True)
     (image_memory / "history.metta").write_text("")
-    (image_memory / "prompt.txt").write_text("omega prompt\n")
-    (image_memory / "prompt_ASICloud.txt").write_text("omega asicloud prompt\n")
-    (image_memory / "prompt_OpenRouter.txt").write_text("omega openrouter prompt\n")
-    (image_memory / "tg_prompt.txt").write_text("omega telegram prompt\n")
+    image_prompts = root / "image-prompts"
+    image_prompts.mkdir()
+    (image_prompts / "prompt.txt").write_text("omega prompt\n")
+    (image_prompts / "prompt_ASICloud.txt").write_text("omega asicloud prompt\n")
+    (image_prompts / "prompt_OpenRouter.txt").write_text("omega openrouter prompt\n")
+    (image_prompts / "prompt_Telegram.txt").write_text("omega telegram prompt\n")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     docker = bin_dir / "docker"
@@ -324,7 +329,7 @@ def test_migration_recovery_links_use_release_tag(docker_root, interrupted):
         if line.startswith("Recovery instructions: ")
     ]
     expected = (
-        "https://github.com/singnet/Omega/blob/v0.1.22/"
+        "https://github.com/BGI-Foundry/Omega/blob/v0.1.22/"
         "docs/reference-memory-migration.md#recovering-an-interrupted-memory-migration"
     )
     assert links == [expected] * (2 if interrupted else 1)
@@ -341,9 +346,9 @@ def test_first_start_copies_old_memory_except_prompts(docker_root):
     assert _read(new / "chroma_db" / "chroma.sqlite3") == "old long-term memory"
     assert _read(new / ".channel" / "authenticated-user.json") == '{"user": "owner"}'
     assert _read(new / "saved note.txt") == "kept by the agent"
-    assert _read(new / "prompt.txt") == "omega prompt\n"
-    assert _read(new / "prompt_ASICloud.txt") == "omega asicloud prompt\n"
-    assert _read(new / "tg_prompt.txt") == "omega telegram prompt\n"
+    assert not (new / "prompt.txt").exists()
+    assert not (new / "prompt_ASICloud.txt").exists()
+    assert not (new / "tg_prompt.txt").exists()
     assert any("--volume omega-state:/var/lib/omega-state" in call for call in _calls(docker_root))
     assert _started_agent(docker_root)
 
@@ -406,7 +411,32 @@ def test_existing_new_volume_is_left_untouched(docker_root):
     assert _container_state(docker_root, "omegaclaw") == "running"
 
 
-def test_start_replaces_existing_prompts(docker_root):
+def test_start_removes_legacy_prompts_from_memory_volume(docker_root):
+    memory = docker_root / "volumes" / "omega-memory"
+    memory.mkdir()
+    legacy = ["prompt.txt", "prompt_ASICloud.txt", "prompt_OpenRouter.txt", "tg_prompt.txt"]
+    for name in legacy:
+        (memory / name).write_text("old prompt")
+    (memory / "prompt_custom.txt").write_text("user note")
+    (memory / "history.metta").write_text("(kept history)\n")
+
+    result = _launcher(docker_root, "start", "-d", IMAGE)
+
+    assert result.returncode == 0, result.stderr
+    for name in legacy:
+        assert not (memory / name).exists()
+    assert _read(memory / "prompt_custom.txt") == "user note"
+    assert _read(memory / "history.metta") == "(kept history)\n"
+
+
+def test_start_replaces_existing_prompts_on_legacy_image(docker_root):
+    shutil.rmtree(docker_root / "image-prompts")
+    image_memory = docker_root / "image-memory"
+    (image_memory / "prompt.txt").write_text("legacy omega prompt\n")
+    (image_memory / "prompt_ASICloud.txt").write_text("legacy omega asicloud prompt\n")
+    (image_memory / "prompt_OpenRouter.txt").write_text("legacy omega openrouter prompt\n")
+    (image_memory / "tg_prompt.txt").write_text("legacy omega telegram prompt\n")
+
     memory = docker_root / "volumes" / "omega-memory"
     memory.mkdir()
     existing = ["prompt.txt", "prompt_ASICloud.txt", "prompt_OpenRouter.txt", "tg_prompt.txt"]
@@ -417,7 +447,7 @@ def test_start_replaces_existing_prompts(docker_root):
 
     assert result.returncode == 0, result.stderr
     for name in existing:
-        assert _read(memory / name) == _read(docker_root / "image-memory" / name)
+        assert _read(memory / name) == _read(image_memory / name)
 
 
 def test_without_old_volume_agent_starts_on_image_memory(docker_root):
@@ -461,6 +491,36 @@ def test_missing_memory_import_does_not_replace_agent_container(docker_root):
     assert "archive not found or unreadable" in result.stderr
     assert "rm -f omega" not in _calls(docker_root)
     assert not _started_agent(docker_root)
+
+
+@pytest.mark.parametrize("export, import_archive", [
+    (False, False), (True, False), (False, True), (True, True),
+])
+def test_start_keeps_transfer_volume_separate_from_live_memory(docker_root, export, import_archive):
+    transfer = docker_root / "volumes" / "custom-archives"
+    options = ["--memory-transfer-volume", transfer.name]
+    if export:
+        options += ["--enable-memory-export"]
+    if import_archive:
+        transfer.mkdir()
+        (transfer / "memory.tar.gz").touch()
+        options += ["--memory-import", "memory.tar.gz", "--memory-mode", "append", "--only-history"]
+
+    result = _launcher(docker_root, "start", "-d", IMAGE, *options)
+
+    assert result.returncode == 0, result.stderr
+    run = next(call for call in _calls(docker_root) if call.startswith("run -d"))
+    mounts = (docker_root / "mounts" / "omega").read_text().splitlines()
+    expected_mounts = ["omega-memory", "omega-state"]
+    if export or import_archive:
+        expected_mounts.append(transfer.name)
+    assert mounts == expected_mounts
+    assert transfer.exists() == (export or import_archive)
+    assert ("memoryExportEnabled=true" in run) == export
+    assert ("MEMORY_IMPORT_FILE=memory.tar.gz" in run) == import_archive
+    assert ("MEMORY_IMPORT_MODE=append" in run) == import_archive
+    assert ("MEMORY_IMPORT_NO_VECTOR=1" in run) == import_archive
+    assert run.count("ASI_API_KEY=test-token") == 1
 
 
 @pytest.mark.parametrize("command", ["memory-upload", "memory-download"])
@@ -577,14 +637,14 @@ def test_failed_file_copy_restores_previous_state(docker_root):
     assert not _started_agent(docker_root)
 
 
-def test_telegram_prompt_comes_from_image(docker_root):
+def test_telegram_prompt_is_not_copied_from_old_volume(docker_root):
     old = _install_omegaclaw(docker_root)
     (old / "tg_prompt.txt").write_text("dev build telegram prompt\n")
 
     result = _launcher(docker_root, "start", "-d", IMAGE)
 
     assert result.returncode == 0, result.stderr
-    assert _read(docker_root / "volumes" / "omega-memory" / "tg_prompt.txt") == "omega telegram prompt\n"
+    assert not (docker_root / "volumes" / "omega-memory" / "tg_prompt.txt").exists()
 
 
 def test_image_without_omega_memory_layout_aborts(docker_root):
@@ -620,7 +680,7 @@ def test_interrupted_copy_is_redone(docker_root):
     assert result.returncode == 0, result.stderr
     assert _read(new / "history.metta") == "(old history)\n"
     assert _read(new / "chroma_db" / "chroma.sqlite3") == "old long-term memory"
-    assert _read(new / "prompt.txt") == "omega prompt\n"
+    assert not (new / "prompt.txt").exists()
     assert (old / ".migrated-to-omega").exists()
     assert _started_agent(docker_root)
 
@@ -737,29 +797,34 @@ def test_memory_import_replaces_an_interrupted_copy(docker_root, tmp_path):
     assert _read(new / "history.metta") == "(imported and used)\n"
 
 
-@pytest.mark.parametrize(("flag", "preserved_file", "import_env"), [
-    ("--only-history", "chroma_db/chroma.sqlite3", "MEMORY_IMPORT_NO_VECTOR=1"),
-    ("--only-vector", "history.metta", "MEMORY_IMPORT_NO_HISTORY=1"),
+@pytest.mark.parametrize(("flag", "preserved_files", "import_envs"), [
+    ("--only-history", ("chroma_db/chroma.sqlite3",), ("MEMORY_IMPORT_NO_VECTOR=1", "MEMORY_IMPORT_NO_SKILLS=1")),
+    ("--only-vector", ("history.metta",), ("MEMORY_IMPORT_NO_HISTORY=1", "MEMORY_IMPORT_NO_SKILLS=1")),
+    ("--only-skills", ("history.metta", "chroma_db/chroma.sqlite3"), ("MEMORY_IMPORT_NO_HISTORY=1", "MEMORY_IMPORT_NO_VECTOR=1")),
 ])
 def test_partial_import_after_interruption_keeps_unselected_memory(
-    docker_root, tmp_path, flag, preserved_file, import_env
+    docker_root, tmp_path, flag, preserved_files, import_envs
 ):
     old, new = _interrupted_migration(docker_root, image_files=True)
-    preserved = new / preserved_file
     contents = b"current memory on the new volume\n"
-    preserved.write_bytes(contents)
+    preserved_paths = [new / rel for rel in preserved_files]
+    for preserved in preserved_paths:
+        preserved.write_bytes(contents)
 
     result = _launcher(docker_root, *_memory_import_arguments(docker_root, tmp_path), flag)
 
     assert result.returncode == 0, result.stderr
-    assert preserved.is_file() and preserved.read_bytes() == contents
+    for preserved in preserved_paths:
+        assert preserved.is_file() and preserved.read_bytes() == contents
     assert not (old / ".migration-started").exists()
-    assert any(call.startswith("run -d") and import_env in call.split() for call in _calls(docker_root))
+    run_calls = [call.split() for call in _calls(docker_root) if call.startswith("run -d")]
+    assert any(all(env in tokens for env in import_envs) for tokens in run_calls)
 
     again = _launcher(docker_root, "start", "-d", IMAGE)
 
     assert again.returncode == 0, again.stderr
-    assert preserved.read_bytes() == contents
+    for preserved in preserved_paths:
+        assert preserved.read_bytes() == contents
 
 
 def test_memory_import_keeps_the_interrupted_state_when_the_volume_cannot_be_removed(docker_root, tmp_path):
@@ -781,7 +846,7 @@ def test_run_interrupted_before_the_image_files_is_redone(docker_root):
 
     assert result.returncode == 0, result.stderr
     assert _read(new / "history.metta") == "(old history)\n"
-    assert _read(new / "prompt.txt") == "omega prompt\n"
+    assert not (new / "prompt.txt").exists()
     assert _started_agent(docker_root)
 
 
@@ -895,3 +960,109 @@ def test_start_selects_binding_secret(docker_root, monkeypatch):
     monkeypatch.setenv("OMEGA_AUTH_SECRET", "configured-secret")
     assert start_secret() == "configured-secret"
     assert start_secret("-s", "command-line-secret") == "command-line-secret"
+
+
+def test_start_migrates_legacy_workflow_space_to_workflow_space_dir(docker_root):
+    memory = docker_root / "volumes" / "omega-memory"
+    legacy = memory / "workflow_space" / "research" / "old plan"
+    legacy.mkdir(parents=True)
+    (legacy / "02_plan.md").write_text("saved plan\n")
+    (memory / "workflow_space" / ".keep").write_text("marker\n")
+    (memory / "history.metta").write_text("(kept history)\n")
+
+    result = _launcher(docker_root, "start", "-d", IMAGE)
+
+    assert result.returncode == 0, result.stderr
+    assert not (memory / "workflow_space").exists()
+    assert _read(memory / "workflow" / "space" / "research" / "old plan" / "02_plan.md") == "saved plan\n"
+    assert _read(memory / "workflow" / "space" / ".keep") == "marker\n"
+    assert _read(memory / "history.metta") == "(kept history)\n"
+
+
+def test_start_migrates_legacy_workflow_space_into_empty_target(docker_root):
+    memory = docker_root / "volumes" / "omega-memory"
+    (memory / "workflow_space" / "research" / "plan-a").mkdir(parents=True)
+    (memory / "workflow_space" / "research" / "plan-a" / "02_plan.md").write_text("plan a\n")
+    (memory / "workflow" / "space").mkdir(parents=True)
+
+    result = _launcher(docker_root, "start", "-d", IMAGE)
+
+    assert result.returncode == 0, result.stderr
+    assert not (memory / "workflow_space").exists()
+    assert _read(memory / "workflow" / "space" / "research" / "plan-a" / "02_plan.md") == "plan a\n"
+
+
+def test_start_merges_non_conflicting_legacy_workflow_space_and_removes_source(docker_root):
+    memory = docker_root / "volumes" / "omega-memory"
+    (memory / "workflow_space" / "research" / "old-plan").mkdir(parents=True)
+    (memory / "workflow_space" / "research" / "old-plan" / "02_plan.md").write_text("old plan\n")
+    (memory / "workflow" / "space" / "research" / "new-plan").mkdir(parents=True)
+    (memory / "workflow" / "space" / "research" / "new-plan" / "02_plan.md").write_text("new plan\n")
+
+    result = _launcher(docker_root, "start", "-d", IMAGE)
+
+    assert result.returncode == 0, result.stderr
+    assert not (memory / "workflow_space").exists()
+    assert _read(memory / "workflow" / "space" / "research" / "old-plan" / "02_plan.md") == "old plan\n"
+    assert _read(memory / "workflow" / "space" / "research" / "new-plan" / "02_plan.md") == "new plan\n"
+
+
+def test_start_merges_legacy_workflow_space_without_overwriting_existing_files(docker_root):
+    memory = docker_root / "volumes" / "omega-memory"
+    (memory / "workflow_space" / "research" / "old-plan").mkdir(parents=True)
+    (memory / "workflow_space" / "research" / "old-plan" / "02_plan.md").write_text("old plan\n")
+    (memory / "workflow_space" / "research" / "shared").mkdir(parents=True)
+    (memory / "workflow_space" / "research" / "shared" / "01_theory.md").write_text("legacy theory\n")
+    (memory / "workflow_space" / "research" / "shared" / "02_plan.md").write_text("legacy plan\n")
+
+    (memory / "workflow" / "space" / "research" / "shared").mkdir(parents=True)
+    (memory / "workflow" / "space" / "research" / "shared" / "02_plan.md").write_text("current plan\n")
+
+    result = _launcher(docker_root, "start", "-d", IMAGE)
+
+    assert result.returncode == 0, result.stderr
+    assert _read(memory / "workflow" / "space" / "research" / "old-plan" / "02_plan.md") == "old plan\n"
+    assert _read(memory / "workflow" / "space" / "research" / "shared" / "01_theory.md") == "legacy theory\n"
+    assert _read(memory / "workflow" / "space" / "research" / "shared" / "02_plan.md") == "current plan\n"
+    assert _read(memory / "workflow_space" / "research" / "shared" / "02_plan.md") == "legacy plan\n"
+    assert not (memory / "workflow_space" / "research" / "old-plan").exists()
+    assert "was not overwritten" in result.stderr
+
+
+def test_first_start_migrates_workflow_space_from_omegaclaw_volume(docker_root):
+    old = _install_omegaclaw(docker_root)
+    (old / "workflow_space" / "research" / "legacy-study").mkdir(parents=True)
+    (old / "workflow_space" / "research" / "legacy-study" / "02_plan.md").write_text("from omegaclaw\n")
+
+    result = _launcher(docker_root, "start", "-d", IMAGE)
+
+    assert result.returncode == 0, result.stderr
+    new = docker_root / "volumes" / "omega-memory"
+    assert not (new / "workflow_space").exists()
+    assert _read(new / "workflow" / "space" / "research" / "legacy-study" / "02_plan.md") == "from omegaclaw\n"
+    assert _read(old / "workflow_space" / "research" / "legacy-study" / "02_plan.md") == "from omegaclaw\n"
+
+
+@pytest.mark.parametrize("link_path", ["workflow_space", "workflow", "workflow/space"])
+def test_start_skips_workflow_space_migration_for_symlinks(docker_root, link_path):
+    memory = docker_root / "volumes" / "omega-memory"
+    memory.mkdir()
+    outside = docker_root.parent / "outside-target"
+    outside.mkdir()
+    (outside / "marker.txt").write_text("outside\n")
+
+    if link_path != "workflow_space":
+        (memory / "workflow_space" / "research" / "study").mkdir(parents=True)
+        (memory / "workflow_space" / "research" / "study" / "02_plan.md").write_text("legacy\n")
+    link = memory / link_path
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(outside, target_is_directory=True)
+
+    result = _launcher(docker_root, "start", "-d", IMAGE)
+
+    assert result.returncode == 0, result.stderr
+    assert "WARNING:" in result.stderr
+    assert _read(outside / "marker.txt") == "outside\n"
+    assert not (outside / "research").exists()
+    if link_path != "workflow_space":
+        assert _read(memory / "workflow_space" / "research" / "study" / "02_plan.md") == "legacy\n"

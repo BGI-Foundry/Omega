@@ -155,6 +155,7 @@ Back up or relocate its contents before freeing the name for a new state volume.
 | `MM_CHANNEL_ID` | `8fjrmabjx7gupy7e5kjznpt5qh` | Target channel ID. |
 | `WS_URL` | *(empty — set at runtime)* | WebSocket endpoint URL (`ws://` or `wss://`). Required when `commchannel=websocket`. |
 | `WS_TOKEN` | *(empty — optional)* | Bearer token sent as `Authorization: Bearer <token>`. Leave empty for an unauthenticated endpoint. |
+| `ws_max_inbound_bytes` | 524288 (512 KiB) | Maximum size of an inbound WebSocket message in bytes, including the JSON envelope. Use a positive integer. Invalid values trigger a warning and fall back to the default. |
 
 | Environment variable | Meaning |
 |---|---|
@@ -162,6 +163,17 @@ Back up or relocate its contents before freeing the name for a new state volume.
 | `OMEGA_AUTH_SECRET` | Enables the one-time owner-authentication handshake when non-empty. The owner sends `auth <secret>` in a private Telegram DM. |
 | `MM_BOT_TOKEN` | Bot auth token. |
 | `SL_BOT_TOKEN` | Slack bot token (`xoxb-...`). |
+
+## Workflow plugin (`plugins/workflow/workflow.metta`)
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `pluginWorkflowCoreSkillsDir` | `<project_root>/plugins/workflow/core-skills` | Core skills shipped and updated with Omega. |
+| `pluginWorkflowCustomSkillsDir` | `<memoryDirectory>/workflow/custom-skills` | Persistent custom skills; override core skills with the same name. Created on startup if missing. |
+| `pluginWorkflowMemoryDir` | `<memoryDirectory>/workflow/space` | Workflow working files. Created on startup if missing. |
+
+See the [workflow plugin guide](../plugins/workflow/README.md) for file layout,
+loading commands, and workflow parameters.
 
 ## Command-line overrides
 

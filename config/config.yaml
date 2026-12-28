@@ -110,6 +110,9 @@ TG_POLL_TIMEOUT: 20
 WS_URL: ""
 # Optional bearer token sent as `Authorization: Bearer <token>`.
 WS_TOKEN: ""
+# Maximum inbound WebSocket message size in bytes, including the JSON envelope.
+# Use a positive integer. Missing or invalid values default to 524288 (512 KiB).
+ws_max_inbound_bytes: 524288
 
 # Mock channel
 # Enabled with commchannel: test
@@ -164,13 +167,17 @@ asione_model: "asi1-ultra"
 # Plugins
 
 # Workflow
-# Path to the directory which contains available workflows. Default value is
-# <project_root>/plugins/workflow/instructions. See plugins/workflow/README.md
-# for details.
-#pluginWorkflowInstructionsDir: ./plugins/workflow/instructions
+# Path to the directory which contains core skills shipped with Omega.
+# Default value is <project_root>/plugins/workflow/core-skills. See
+# plugins/workflow/README.md for details.
+# pluginWorkflowCoreSkillsDir: ./repos/Omega/plugins/workflow/core-skills
+# Path to the directory which contains custom skills. A custom skill
+# overrides the core skill with the same name. Default value is
+# <memoryDirectory>/workflow/custom-skills
+# pluginWorkflowCustomSkillsDir: ./repos/Omega/memory/workflow/custom-skills
 # Path to the directory to keep workflow working files when workflow is active.
-# Must be beneath memoryDirectory without symbolic links. Default is <memoryDirectory>/workflow_space.
-#pluginWorkflowMemoryDir: ./repos/Omega/memory/workflow_space
+# Must be beneath memoryDirectory without symbolic links. Default is <memoryDirectory>/workflow/space.
+# pluginWorkflowMemoryDir: ./repos/Omega/memory/workflow/space
 
 # OpenClaw
 openClawEnabled: disabled
@@ -180,3 +187,10 @@ openClawEnabled: disabled
 # See plugins/openclaw/README.md.
 openClawURL: "http://172.17.0.1:18789"
 openClawAgent: "main"
+
+# LLM Router Catalog. Specify "default" for the default router found in the plugins directory.
+router: ""
+
+# Specify the location of a router catalog in JSON format. 
+# Utilize the format described in the default router plugin README.
+routerCatalogFile: ""
