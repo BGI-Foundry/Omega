@@ -108,3 +108,15 @@ def test_download_finishing_after_stop_does_not_recreate_directory(slack, tmp_pa
     slack._download_file = download
     assert "[SAVED:" not in poll(slack, "late.txt")
     assert not list(tmp_path.iterdir())
+
+
+def test_download_error_still_advances_offset(slack):
+    slack._download_file.side_effect = TimeoutError("timed out")
+    file = {"name": "a.txt", "url_private": "https://files.slack.com/file", "size": 8}
+    message = {"subtype": "file_share", "user": "U1", "ts": "2.0", "files": [file]}
+    slack._api_call = Mock(return_value={"messages": [message]})
+
+    slack._poll_channel("C1")
+
+    assert "[ATTACHMENT DOWNLOAD FAILED, NO DATA: a.txt]" in channels.commChannelReceive()
+    assert slack._channel_offsets["C1"] == "2.0"

@@ -33,7 +33,7 @@ Also creates shared state slots:
 1. **Decrement `&loops`** (turns > 1 only).
 2. **Build the system message** — `getContext` assembles `PROMPT + SKILLS + prompt extensions + SAVE_PERMANENT_FILES_DIR + HISTORY + TIME`. The `SKILLS:` part holds only the extra rules from `getSkillRules`. The tools themselves are not in the text.
 3. **Receive** — `(receive)` via the active channel.
-4. **Detect new input** — compare against `&prevmsg`. If different and non-empty, reset `&loops` to `maxNewInputLoops`.
+4. **Detect new input** — any non-empty message is new input and is stored in `&prevmsg`. After turn 1, it resets `&loops` to `maxNewInputLoops`.
 5. **Set next wake** — `&nextWakeAt := now + wakeupInterval`.
 6. **Add the user message** — the new human message, or a fixed line that tells the model to continue autonomous work, goes into `&messages_all` with role `user`.
 7. **Call the LLM** — `llmRequest` combines the system message, `&messages_all`, and the tool schemas from `collectTools`. `(llmProviderChat $request)` sends it to the provider started on turn 1 and checks the response. Providers are plugins registered with `registerLLMProvider` (see [reference-plugin-api.md](./reference-plugin-api.md#llm-provider-integration)).

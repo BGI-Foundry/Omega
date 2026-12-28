@@ -34,6 +34,10 @@ _authorized_groups = set()
 
 _auto_bound_chat = ""
 
+# Last text seen for each (chat_id, message_id), to skip edits that change nothing.
+_seen_texts = {}
+_SEEN_TEXTS_LIMIT = 1000
+
 _BIND_COMMANDS = ("/bind", "/authorize_group")
 _UNBIND_COMMANDS = ("/unbind", "/unauthorize_group")
 _ROUTED_MESSAGE_RE = re.compile(
@@ -403,6 +407,10 @@ def _process_update(update):
     if not chat_id or not user_id:
         return
 
+    key = (chat_id, message_id)
+    if "edited_message" in update and _seen_texts.get(key) == text:
+        return
+
     state = _is_allowed_message(chat_id, user_id, chat_type, text, update.get("update_id"))
     display_name = _display_name(user, chat)
 
@@ -425,6 +433,10 @@ def _process_update(update):
         )
     elif state == "group_unbound":
         send_message("This group is no longer authorized.", chat_id, message_id)
+
+    _seen_texts[key] = text
+    if len(_seen_texts) > _SEEN_TEXTS_LIMIT:
+        del _seen_texts[next(iter(_seen_texts))]  # drop the oldest entry
 
 
 

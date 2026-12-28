@@ -102,7 +102,7 @@
                (progn (log INFO "loop" (---------iteration $k))
                       (heartbeat $k)
                       (let* (($msgrcv (repr (receive)))
-                             ($msgnew (prog1 (and (> (string_length $msgrcv) 0) (!= $msgrcv (get-state &prevmsg)))
+                             ($msgnew (prog1 (> (string_length $msgrcv) 0)
                                              (if (> (string_length $msgrcv) 0) (change-state! &prevmsg $msgrcv) _)))
                              ($msg (get-state &prevmsg))
                              ($_ (if (and (> $k 1) $msgnew)
