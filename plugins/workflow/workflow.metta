@@ -47,7 +47,7 @@
 (= (workflow-memory-root)
    (if (empty-to-bool (translatePredicate (current_predicate (Predicate (quote (/ memoryDirectory 1))))))
      (let $roots (collapse (memoryDirectory))
-       (if (and (not (== $roots ())) (== (get-metatype (car-atom $roots)) String))
+       (if (not (== $roots ()))
          (car-atom $roots)
          ""))
      ""))
@@ -86,16 +86,21 @@
 (= (use-custom-workflow $custom $core $name $entry $custom-skill)
    (if (and (valid-custom-skills-dir)
             (or (exists-directory $custom-skill) (workflow-symlink $custom-skill)))
-     (if (not (listed-workflow $core $name))
-       True
-       (if (valid-workflow-in $custom $name)
+     (if (py-call (fileio.is_protected_core_skill $entry))
+       (progn
+         (log WARNING "workflow-plugin"
+              (strings-concat ("Custom skill '" $entry "' is a protected core skill and cannot be overridden; using core skill in " $core)))
+         False)
+       (if (not (listed-workflow $core $name))
          True
-         (if (valid-workflow-in $core $name)
-           (progn
-             (log ERROR "workflow-plugin"
-                  (strings-concat ("Custom skill '" $entry "' is invalid; falling back to core skill in " $core)))
-             False)
-           True)))
+         (if (valid-workflow-in $custom $name)
+           True
+           (if (valid-workflow-in $core $name)
+             (progn
+               (log ERROR "workflow-plugin"
+                    (strings-concat ("Custom skill '" $entry "' is invalid; falling back to core skill in " $core)))
+               False)
+             True))))
      False))
 
 (= (workflow-dir $name)

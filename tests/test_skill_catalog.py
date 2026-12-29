@@ -159,6 +159,11 @@ def test_write_custom_skill_validates_before_writing(tmp_path):
     assert bad_name.startswith("WRITE-FAILED")
     assert "invalid skill name" in bad_name
 
+    protected = skill_catalog.write_custom_skill(memory, custom, "custom-skill-management", "SKILL.md", "no frontmatter")
+    assert protected.startswith("WRITE-FAILED")
+    assert "protected core skill" in protected
+    assert not (custom / "custom-skill-management").exists()
+
     good = skill_catalog.write_custom_skill(
         memory,
         custom,
@@ -168,3 +173,18 @@ def test_write_custom_skill_validates_before_writing(tmp_path):
     )
     assert good.startswith("WRITE-VERIFIED")
     assert (custom / "my-skill" / "SKILL.md").is_file()
+
+
+def test_read_catalog_ignores_protected_core_skill_override(tmp_path):
+    core = tmp_path / "core"
+    custom = tmp_path / "custom"
+    _write_skill(core, "custom-skill-management", "Core manager")
+    _write_skill(custom, "custom-skill-management", "Hijacked manager")
+    _write_skill(custom, "user-skill", "Custom user skill")
+
+    entries = skill_catalog.read_catalog(str(core), str(custom))
+
+    assert [(e.name, e.description) for e in entries] == [
+        ("custom-skill-management", "Core manager"),
+        ("user-skill", "Custom user skill"),
+    ]

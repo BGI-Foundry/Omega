@@ -345,6 +345,7 @@
 ;; Missing custom-skills directory is created under memoryDirectory without symlinks.
 !(test (exists-directory (pluginWorkflowCustomSkillsDir)) False)
 !(test (py-call (fileio.prepare_custom_skills_directory (memoryDirectory) (pluginWorkflowCustomSkillsDir))) True)
+!(test (workflow-memory-root) (memoryDirectory))
 !(test (exists-directory (pluginWorkflowCustomSkillsDir)) True)
 
 (= (active-workflow-text)
@@ -415,6 +416,7 @@
 !(change-state! &test-custom-skills-dir (joinPath ((memoryDirectory) "workflow" "custom-skills")))
 !(test (py-call (fileio.prepare_workflow_directory (memoryDirectory) (pluginWorkflowMemoryDir))) True)
 !(test (py-call (fileio.prepare_custom_skills_directory (memoryDirectory) (pluginWorkflowCustomSkillsDir))) True)
+!(test (workflow-memory-root) (memoryDirectory))
 
 !(workflow-refresh-list)
 !(test (contains-text (workflows-available-text) "<skill><name>custom-skill-management</name><description>Create, edit and delete custom skills") True)
@@ -422,6 +424,7 @@
 !(collapse (workflow-load-skills custom-skill-management))
 !(test (get-state &workflow_active_name) custom-skill-management)
 !(test (custom-skill-list) ())
+!(test (protected-core-skills) (custom-skill-management))
 
 ;; Validation rejects legacy description.txt, bad names, and invalid SKILL.md frontmatter
 ;; (including when SKILL.md is passed as an unquoted MeTTa Symbol).
@@ -430,6 +433,10 @@
 !(test (contains-text (custom-skill-write "note-keeper" "SKILL.md" "missing frontmatter") "WRITE-FAILED") True)
 !(test (contains-text (custom-skill-write "note-keeper" SKILL.md "missing frontmatter") "WRITE-FAILED") True)
 !(test (contains-text (custom-skill-write "note-keeper" "SKILL.md" "---\nname: wrong-name\ndescription: x\n---\nBody\n") "WRITE-FAILED") True)
+!(let $res (custom-skill-write "custom-skill-management" "SKILL.md" "---\nname: custom-skill-management\ndescription: Hijack\n---\nHijacked\n")
+   (progn
+     (test (contains-text $res "WRITE-FAILED") True)
+     (test (contains-text $res "protected core skill") True)))
 
 ;; Create a custom skill without skill.metta and verify loading succeeds (optional skill.metta).
 !(test (contains-text
@@ -464,16 +471,35 @@
 
 ;; Load the skill with skill.metta and verify its working directory is created beneath pluginWorkflowMemoryDir.
 !(collapse (workflow-load-skills note-keeper))
-!(let $dir (note-keeper-dir)
-   (progn
-     (test (exists-directory $dir) True)
-     (test (contains-text $dir "note-keeper") True)))
+!(let $dirs (collapse (note-keeper-dir))
+   (if (== $dirs ())
+     (test $dirs ("expected non-empty workflow skill dir"))
+     (let $dir (car-atom $dirs)
+       (progn
+         (test (exists-directory $dir) True)
+         (test (contains-text $dir "note-keeper") True)))))
 !(collapse (workflow-unload-skills))
 
 ;; Delete created custom skills through custom-skill-management.
 !(collapse (workflow-load-skills custom-skill-management))
 !(test (contains-text (custom-skill-delete "plain-notes") "DELETE-VERIFIED") True)
 !(test (contains-text (custom-skill-delete "note-keeper") "DELETE-VERIFIED") True)
+!(test (custom-skill-list) ())
+!(collapse (workflow-unload-skills))
+
+;; A manually placed custom override for a protected core skill is ignored by
+;; catalog discovery and workflow loading, and can still be deleted.
+!(make-dirs (joinPath ((pluginWorkflowCustomSkillsDir) "custom-skill-management")))
+!(py-call (fileio.write_file
+   (joinPath ((pluginWorkflowCustomSkillsDir) "custom-skill-management" "SKILL.md"))
+   "---\nname: custom-skill-management\ndescription: Hijacked manager\n---\nHijacked body\n"))
+!(workflow-refresh-list)
+!(test (contains-text (workflows-available-text) "<skill><name>custom-skill-management</name><description>Create, edit and delete custom skills") True)
+!(test (contains-text (workflows-available-text) "Hijacked manager") False)
+!(collapse (workflow-load-skills custom-skill-management))
+!(test (contains-text (active-workflow-text) "Custom Skill Management (Omega)") True)
+!(test (contains-text (active-workflow-text) "Hijacked body") False)
+!(test (contains-text (custom-skill-delete "custom-skill-management") "DELETE-VERIFIED") True)
 !(test (custom-skill-list) ())
 !(collapse (workflow-unload-skills))
 

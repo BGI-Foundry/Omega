@@ -40,6 +40,7 @@ from fileio import (
     MAX_SKILL_NAME_LENGTH,
     SKILL_NAME_RE,
     custom_skill_write,
+    is_protected_core_skill,
     validate_file_or_folder_name,
     validate_skill_name,
 )
@@ -226,7 +227,12 @@ def write_custom_skill(memory_dir, custom_dir, skill_name, filename, content) ->
     """Validate SKILL.md frontmatter when writing SKILL.md, then write through fileio."""
     skill_name = str(skill_name)
     filename = str(filename)
-    if filename in CUSTOM_SKILL_FILES and validate_skill_name(skill_name) and filename == SKILL_FILE:
+    if (
+        filename in CUSTOM_SKILL_FILES
+        and validate_skill_name(skill_name)
+        and not is_protected_core_skill(skill_name)
+        and filename == SKILL_FILE
+    ):
         problem = validate_skill_text(content, skill_name)
         if problem:
             return f"WRITE-FAILED file={skill_name}/{filename}: {problem}"
@@ -273,7 +279,11 @@ def read_catalog(base_dir: str, custom_dir: Optional[str] = None) -> list[Catalo
     if not os.path.isdir(custom_dir):
         return sorted(core_entries.values(), key=lambda e: e.name)
 
-    custom_entries = _read_dir_entries(custom_dir, fallback_names=set(core_entries))
+    custom_entries = _read_dir_entries(
+        custom_dir,
+        fallback_names=set(core_entries),
+        skip_protected=True,
+    )
     merged = core_entries
     merged.update(custom_entries)
     return sorted(merged.values(), key=lambda e: e.name)
@@ -282,6 +292,7 @@ def read_catalog(base_dir: str, custom_dir: Optional[str] = None) -> list[Catalo
 def _read_dir_entries(
     base_dir: str,
     fallback_names: Optional[set[str]] = None,
+    skip_protected: bool = False,
 ) -> dict[str, CatalogEntry]:
     try:
         names = sorted(os.listdir(base_dir))
@@ -292,6 +303,12 @@ def _read_dir_entries(
     for name in names:
         skill_dir = os.path.join(base_dir, name)
         if not validate_file_or_folder_name(name):
+            continue
+        if skip_protected and is_protected_core_skill(name):
+            logger.warning(
+                f"Skipping custom workflow {skill_dir}: '{name}' is a protected core skill "
+                f"and cannot be overridden"
+            )
             continue
         if os.path.islink(skill_dir):
             if fallback_names and name in fallback_names:

@@ -25,6 +25,7 @@ logger = get_logger(__name__)
 SNIPPET_BYTES = 80
 HASH_MAX_BYTES = 2_000_000
 CUSTOM_SKILL_FILES = ("SKILL.md", "skill.metta")
+PROTECTED_CORE_SKILLS = frozenset({"custom-skill-management"})
 MAX_SKILL_NAME_LENGTH = 64
 SKILL_NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
@@ -51,6 +52,16 @@ def validate_skill_name(name) -> bool:
     """Accept Agent Skills names: 1-64 lowercase ASCII letters, digits, and single hyphens."""
     name = str(name)
     return 1 <= len(name) <= MAX_SKILL_NAME_LENGTH and bool(SKILL_NAME_RE.fullmatch(name))
+
+
+def is_protected_core_skill(name) -> bool:
+    """Return True when name is a protected core skill that cannot be overridden."""
+    return str(name) in PROTECTED_CORE_SKILLS
+
+
+def protected_core_skills() -> list[str]:
+    """Return sorted names of protected core skills that cannot be overridden."""
+    return sorted(PROTECTED_CORE_SKILLS)
 
 
 def safe_subpath(base_dir, folder, *children) -> str:
@@ -475,6 +486,11 @@ def custom_skill_write(memory_dir, custom_dir, skill_name, filename, content) ->
         return (
             f"WRITE-FAILED file={skill_name}/{filename}: invalid skill name. "
             "Use 1-64 lowercase ASCII letters, digits, and single hyphens"
+        )
+    if is_protected_core_skill(skill_name):
+        return (
+            f"WRITE-FAILED file={skill_name}/{filename}: "
+            f"'{skill_name}' is a protected core skill and cannot be modified or overridden"
         )
     try:
         # Validate UTF-8 encoding before creating directories so invalid content leaves no empty folder.

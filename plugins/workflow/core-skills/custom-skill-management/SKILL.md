@@ -14,13 +14,19 @@ Next are instructions and MeTTa functions that should be performed step by step
   or delete them.
 - Custom skills are managed by the user. Only custom skills can be created,
   edited or deleted with this workflow.
-- A custom skill with the same name as a core skill overrides the core one.
+- A custom skill with the same name as a core skill overrides the core one,
+  except protected core skills (listed by `(protected-core-skills)`), which
+  cannot be overridden, edited or deleted.
 ## Workflow skills
 - `(custom-skill-list)` - names of existing custom skills
+- `(protected-core-skills)` - names of protected core skills that cannot be
+  overridden
 - `(custom-skill-read skill_name file_name)` - read a file of a custom skill
 - `(custom-skill-write skill_name file_name content)` - create or overwrite a
   file of a custom skill, the skill directory is created automatically
-- `(custom-skill-delete skill_name)` - delete a custom skill with all its files
+- `(custom-skill-delete skill_name)` - delete a custom skill definition
+  (`SKILL.md`, `skill.metta`); saved working files in the skill's working
+  directory are kept
 
 `file_name` is `SKILL.md` or `skill.metta`.
 Manage skill files only with the skills above, never with `write-file`,
@@ -53,7 +59,7 @@ IMPORTANT!!!: never call the workflow skills with a name which breaks these
 rules. If the user asks for such a name, propose a valid one instead.
 
 ## Step 1 - Determine the operation
-- Call `(custom-skill-list)`
+- Call `(custom-skill-list)` and `(protected-core-skills)`
 - Determine what the user wants: create, edit or delete a custom skill. If it
   is not clear, ask the user.
 - Follow the section of the operation below, then the Finish section.
@@ -68,6 +74,8 @@ rules. If the user asks for such a name, propose a valid one instead.
 
 ### Step C2 - Choose the name and check collisions
 - Choose the name following the name rules.
+- If the name is in `(protected-core-skills)`: it is a protected core skill and
+  cannot be overridden. Ask the user to choose another name.
 - If the name is in `(custom-skill-list)`: such custom skill exists. Ask the
   user whether to replace it (then follow the Edit section) or to choose
   another name.
@@ -92,8 +100,13 @@ rules. If the user asks for such a name, propose a valid one instead.
 
 ## Edit
 ### Step E1 - Choose the skill
-- The skill must be in `(custom-skill-list)`. Core skills can't be edited:
-  tell the user and go to Finish.
+- The skill must be in `(custom-skill-list)` and not in
+  `(protected-core-skills)`. Core skills and protected core skills can't be
+  edited: tell the user and go to Finish.
+- If an existing custom skill's name breaks the skill name rules (for example
+  uppercase letters or underscores), it cannot be overwritten in place. Read it
+  if needed, offer to recreate it under a valid name with the requested changes,
+  and delete the old one after the user confirms.
 
 ### Step E2 - Read the skill
 - Read the existing files:
@@ -108,7 +121,11 @@ rules. If the user asks for such a name, propose a valid one instead.
 - **WAIT. Do NOT write files until the user approves.**
 
 ### Step E4 - Write changed files
-- Write every changed file in full, not only the changed part:
+- Re-read every file you are going to change with `(custom-skill-read ...)`
+  right after the user's approval, before writing — so do not rewrite from
+  memory.
+- Apply the agreed changes to the freshly read content and write every changed
+  file in full, not only the changed part:
   `(custom-skill-write <skill-name>_in_quotes "SKILL.md" "full new content")`
 - Every call must return `WRITE-VERIFIED`. If `SKILL.md` fails validation
   (frontmatter, `name`, `description` length or 500-line limit), fix it and
@@ -120,8 +137,10 @@ rules. If the user asks for such a name, propose a valid one instead.
   tell the user and go to Finish.
 
 ### Step D2 - Confirm with the user
-- Ask the user to confirm deleting the skill with all its files. If the skill
-  overrides a core skill, tell that the core skill becomes active again.
+- Ask the user to confirm deleting the custom skill definition (`SKILL.md` and
+  `skill.metta`), and note that any saved working files in the skill's working
+  directory will be kept. If the skill overrides a core skill, tell that the
+  core skill becomes active again.
 - **WAIT. Do NOT delete until the user confirms.**
 
 ### Step D3 - Delete
@@ -153,7 +172,7 @@ Next are instructions and MeTTa functions that should be performed step by step
 - The YAML frontmatter between `---` lines is required: `name` must match the
   skill directory name, and `description` (up to 1024 characters) is what Omega
   sees in `<available_skills>` to decide when to load the skill.
-- Keep `SKILL.md` at or below 500 lines; move long details into separate files.
+- Keep `SKILL.md` at or below 500 lines.
 - Steps are concrete, skills and functions are referenced by exact names.
 - The workflow stays loaded across loop iterations and user messages until it
   is unloaded. A step which needs the user's reply ends with

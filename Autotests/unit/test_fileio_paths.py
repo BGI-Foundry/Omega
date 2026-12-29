@@ -506,3 +506,29 @@ def test_custom_skill_crud_and_symlink_hardening(tmp_path):
     assert fileio.custom_skill_list(memory, linked_root) == []
     assert fileio.custom_skill_write(memory, linked_root, "x-skill", "SKILL.md", "body").startswith("WRITE-FAILED")
     assert not (outside / "x-skill").exists()
+
+
+def test_protected_core_skills(tmp_path):
+    """Protected core skills cannot be written, though a stray copy in custom-skills can be deleted."""
+    memory = tmp_path / "memory"
+    memory.mkdir()
+    custom = memory / "workflow" / "custom-skills"
+
+    assert fileio.is_protected_core_skill("custom-skill-management") is True
+    assert fileio.is_protected_core_skill("my-skill") is False
+    assert fileio.protected_core_skills() == ["custom-skill-management"]
+
+    for fname in ("SKILL.md", "skill.metta"):
+        res = fileio.custom_skill_write(memory, custom, "custom-skill-management", fname, "content")
+        assert res.startswith("WRITE-FAILED")
+        assert "protected core skill" in res
+    assert not (custom / "custom-skill-management").exists()
+
+    # A stray manual directory under custom-skills still cannot be overwritten,
+    # but can be cleaned up with custom_skill_delete.
+    stray = custom / "custom-skill-management"
+    stray.mkdir(parents=True)
+    (stray / "SKILL.md").write_text("---\nname: custom-skill-management\ndescription: Stray\n---\nBody\n", encoding="utf-8")
+    assert fileio.custom_skill_write(memory, custom, "custom-skill-management", "SKILL.md", "new").startswith("WRITE-FAILED")
+    assert fileio.custom_skill_delete(memory, custom, "custom-skill-management").startswith("DELETE-VERIFIED")
+    assert not stray.exists()
