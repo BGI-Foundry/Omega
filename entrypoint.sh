@@ -143,7 +143,7 @@ unset MEMORY_PORTABILITY_OPERATION MEMORY_PORTABILITY_PYTHON PYTHONPATH
 # Scrub environment: only allowlisted vars survive.
 SAFE_VARS="HOME USER PATH HOSTNAME TERM LANG LC_ALL \
   PYTHONDONTWRITEBYTECODE PYTHONUNBUFFERED \
-  PLAYWRIGHT_BROWSERS_PATH \
+  PLAYWRIGHT_BROWSERS_PATH OMEGA_playwrightBrowserEnabled OMEGA_config \
   HF_HOME SENTENCE_TRANSFORMERS_HOME HF_HUB_OFFLINE TRANSFORMERS_OFFLINE \
   CHROMA_DB_PATH EMBEDDING_PROVIDER OMEGA_DIR MEMORY_DIR TEST_SERVER_IP"
 
@@ -154,6 +154,10 @@ for var in $SAFE_VARS; do
     env_args+=("$var=$val")
   fi
 done
+
+# Resolve browser settings with the same arguments and environment as Omega.
+env -i "${env_args[@]}" "${agent_su[@]}" -s /bin/sh -c \
+  'PYTHONPATH="$OMEGA_DIR/src" exec python3 "$OMEGA_DIR/plugins/playwright/install_browser.py" "$@"' sh "$@"
 
 printf 'Sanitized JSON catalog:\n'
 cat -- "$catalog_file"

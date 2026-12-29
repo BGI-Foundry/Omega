@@ -11,7 +11,7 @@
 
 (= (loadOmegaPlugin)
    (progn
-     (configure playwrightBrowserEnabled enabled)
+     (configure playwrightBrowserEnabled disabled)
      (configure playwrightBrowser chromium)
      (configure playwrightHeadless True)
      (configure playwrightTimeoutMs 15000)

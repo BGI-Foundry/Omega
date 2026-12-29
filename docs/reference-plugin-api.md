@@ -128,6 +128,11 @@ Some limits are worth knowing:
   - A plugin whose packages are missing does not fail on its own: the import
     error stops the agent at startup with `ModuleNotFoundError`.
 
+For system packages or browser binaries, a plugin can include a self-contained
+`install-runtime.sh`. Docker runs each such script as root with `sh -eu` after
+installing Python packages, even for disabled plugins. Review these scripts
+before building. Source installs skip them.
+
 As an example of a MeTTa plugin one can look at the code of the [workflow
 plugin](/plugins/workflow/workflow.metta). As an example of a Python plugin
 one can look at the code of the [IRC communication channel](/channels/irc.py).

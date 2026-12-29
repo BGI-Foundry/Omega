@@ -143,8 +143,10 @@ reached through redirects.
 
 ## Enabling
 
-Install the Python dependency and the browser binary outside the agent, then
-set:
+For standalone use, run `python3 -m playwright install --with-deps --only-shell chromium`
+after installing Omega's Python dependencies in the active virtual environment.
+In Docker, the image includes the system libraries and the container installs
+the browser at startup only when enabled. To enable it in `config/config.yaml`, set
 
 ```yaml
 playwrightBrowserEnabled: enabled
@@ -157,6 +159,7 @@ Optional settings are `playwrightBrowser` (`chromium`, `firefox`, or `webkit`),
 `playwrightMaxDownloadBytes` defaults to 10 MiB. Suggested filenames are
 sanitized and existing files are never overwritten.
 
-The default is `enabled`. Set `playwrightBrowserEnabled: disabled` to
-turn it off. Playwright browser binaries are not installed or downloaded
-automatically by OmegaClaw.
+The default is `disabled`. The command-line argument
+`playwrightBrowserEnabled=enabled` overrides `OMEGA_playwrightBrowserEnabled`,
+which overrides YAML. The Docker image provides system libraries for Chromium.
+Other engines may require additional system packages.

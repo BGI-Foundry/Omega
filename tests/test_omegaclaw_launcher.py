@@ -215,6 +215,8 @@ def test_installer_preserves_volume_and_explicit_export_setting(monkeypatch, ena
     if enabled == "0":
         answers.append("n")
 
+    answers.append("")  # Browser defaults to disabled.
+
     def answer_prompt(prompt):
         if not answers:
             pytest.fail(f"unexpected prompt: {prompt}")
@@ -230,6 +232,7 @@ def test_installer_preserves_volume_and_explicit_export_setting(monkeypatch, ena
     assert provider_calls == (["routine", "premium"] if dual_model else [None])
     assert config["memory_transfer_volume_name"] == "test-archives"
     assert config["memory_export_enabled"] == enabled
+    assert config["browser_enabled"] == "disabled"
     expected_catalog = selections if dual_model else {"routine": selections["routine"]}
     assert json.loads(config["router_catalog"]) == expected_catalog
     assert config["LLM_router_switch"] == ("default" if dual_model else "none")
@@ -803,7 +806,7 @@ def test_installer_selects_openai_embeddings_when_any_role_uses_openai(monkeypat
     monkeypatch.setitem(installer, "_choose_import_kb", lambda: "0")
     selections = _installer_selections(routine, premium)
     monkeypatch.setitem(installer, "_choose_provider", lambda role=None: selections[role or "routine"].copy())
-    answers = iter(["y" if premium else "n", "n"])
+    answers = iter(["y" if premium else "n", "n", "n"])
     monkeypatch.setattr("builtins.input", lambda prompt: next(answers))
     output = io.StringIO()
 
@@ -867,10 +870,22 @@ def _common_dialogue():
     ]
 
 
+def test_browser_prompt_warns_only_when_enabled(monkeypatch, capsys):
+    choose = _load_installer_namespace()["_choose_browser"]
+    answers = iter(["no", "invalid", "yes", ""])
+    monkeypatch.setattr("builtins.input", lambda prompt: next(answers))
+    assert choose("enabled") == "disabled"
+    assert "Chromium" not in capsys.readouterr().out
+    assert choose("disabled") == "enabled"
+    assert "Chromium headless shell" in capsys.readouterr().out
+    assert choose("enabled") == "enabled"
+
+
 def _closing_dialogue():
     return [
         (PROMPT_IMPORT_KB, "n"),
         (PROMPT_MEMORY_EXPORT, "n"),
+        ("Enable web browsing for Omega?", "y"),
     ]
 
 
@@ -907,6 +922,8 @@ def _two_role_dialogue():
 
 def test_interactive_single_model_start_runs_the_container_with_one_provider(tmp_path):
     output = _run_interactive(tmp_path, _single_role_dialogue())
+    assert "Chromium headless shell" in output
+    assert "playwrightBrowserEnabled=enabled" in _docker_run_arguments(output)
 
     arguments = _docker_run_arguments(output)
     assert {"router=none", "provider=Anthropic", "model=single-model", "embeddingprovider=Local"} <= set(arguments)
