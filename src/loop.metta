@@ -6,13 +6,17 @@
 (= (reasoningMode) (empty))
 (= (wakeupInterval) (empty))
 (= (memoryDirectory) (empty))
+(= (router) (empty))
+(= (routerCatalogFile) (empty))
 (= (showStartupVersion) (empty))
 
 (= (initLoop)
    (progn (configure maxNewInputLoops 50) ;20
           (configure maxWakeLoops 1)
           (configure sleepInterval 1) ;10
-          (configure provider Anthropic)
+          (configure router none)  
+          (configure provider none)   
+          (configure routerCatalogFile none) 
           (configure maxOutputToken 6000)
           (configure reasoningMode medium)
           (configure wakeupInterval 600) ;600=10 minutes
@@ -30,15 +34,15 @@
           ()))
 
 (= (getContext)
-   (string-safe (py-str ("PROMPT: " (getPrompt (provider)) " SKILLS: " (getSkillRules)
-                         (newline) (getPromptExtensions) (newline)
-                         " SAVE_PERMANENT_FILES_DIR: " (memoryDirectory)
-                         " HISTORY: " (getHistory) 
-                         " TIME: " (get_time_as_string)))))
+   (py-str ("PROMPT: " (getPrompt (provider)) " SKILLS: " (getSkillRules)
+            (newline) (getPromptExtensions) (newline)
+            " SAVE_PERMANENT_FILES_DIR: " (memoryDirectory)
+            " HISTORY: " (getHistory) 
+            " TIME: " (get_time_as_string))))
 
 (= (addTelegramPromptExtension)
    (if (== (commchannel) telegram)
-       (let $path (joinPath ((memoryDirectory) "tg_prompt.txt"))
+       (let $path (joinPath ((projectRootDirectory) "prompts" "prompt_Telegram.txt"))
             (if (exists-file $path)
                 (add-prompt-extension tg-prompt (read-file $path))
                 (progn (log WARN "loop" (TELEGRAM_PROMPT_NOT_FOUND: $path))
@@ -74,6 +78,15 @@
    (let $episodic (get-state &messages_all)
      (change-state! &messages_all (py-call (utils.listAppend $episodic $item)))))
 
+(= (prepareToolHistory $msgnew)
+   (change-state! &messages_all
+       (if $msgnew (py-call (providers.pendingToolResults (messagesGet)))
+           (py-call (providers.retainToolHistory (messagesGet) (maxHistory))))))
+
+; Before idle, carry only this response's tool calls and results into the next wake.
+(= (beginToolResults)
+   (if (== (get-state &loops) 1) (messagesClear) ()))
+
 (= (noNewInputMessage)
    "[NO NEW USER INPUT. CONTINUE ANY UNFINISHED USER REQUEST; OTHERWISE CONTINUE AUTONOMOUS WORK. DO NOT REPEAT THE PREVIOUS RESPONSE. ONLY USE send TO ANSWER AN UNFINISHED REQUEST, FOR GENUINELY NEW INFORMATION, OR WHEN USER INPUT IS NEEDED.]")
 
@@ -92,12 +105,12 @@
                                (if (showStartupVersion)
                                    (commChannelSend (version))
                                    ())
-                               (llmProviderStart (provider)))
+                               (llmProvidersInitialize))
                         (change-state! &loops (- (get-state &loops) 1)))
           (let $prompt (getContext)
                (progn (log INFO "loop" (---------iteration $k))
                       (heartbeat $k)
-                      (let* (($msgrcv (string-safe (repr (receive))))
+                      (let* (($msgrcv (repr (receive)))
                              ($msgnew (prog1 (and (> (string_length $msgrcv) 0) (!= $msgrcv (get-state &prevmsg)))
                                              (if (> (string_length $msgrcv) 0) (change-state! &prevmsg $msgrcv) _)))
                              ($msg (get-state &prevmsg))
@@ -108,10 +121,13 @@
                                        ($_ (change-state! &nextWakeAt (+ (get_time) (wakeupInterval))))
                                        ($_ (log INFO "loop" $lastmessage))
                                        ($system (llmRequestMessage role "system" content $prompt))
+                                       ; Capture pending results before trimming can expose an older turn.
+                                       ($previous (messagesGet))
+                                       ($_ (prepareToolHistory $msgnew))
                                        ($_ (messagesAppend (llmRequestMessage role "user" content $lastmessage)))
                                        ($request (llmRequest $system (messagesGet) (maxOutputToken) (reasoningMode) (collectTools)))
                                        ($_ (log INFO "loop" (REQUEST: (py-str ($request)))))
-                                       ($response (llmProviderChat $request))
+                                       ($response (llmProviderChat $request (router) $previous))
                                        ($_ (log INFO "loop" (RESPONSE: (py-str ($response)))))
                                        ($notice (llmLimitNotice $response))
                                        ($_ (if (> (string_length $notice) 0) (notify $notice) _))
@@ -119,7 +135,7 @@
                                        ($resp (catch (sread $respstr)))
                                        ($_ (log INFO "loop" (RESPONSE: $resp)))
                                        ($_ (change-state! &error ()))
-                                       ($_ (messagesClear))
+                                       ($_ (beginToolResults))
                                        ($sexpr (if (HandleError (quote $resp) $error)
                                                  $error
                                                  (progn (if (llmResponseIsEmpty $response)
