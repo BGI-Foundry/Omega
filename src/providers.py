@@ -270,13 +270,17 @@ def router_function_name(router):
     return f"{router}-LLM-ROUTER"
 
 
-def llmRequestContentsNormalized(request):
+def llmRequestContentsNormalized(request, previous=None):
     """Prefix user/assistant/tool contents with segment_<role>, join, replace [](),.: with spaces, and lowercase."""
+    messages = request.messages
+    if not utils.no_value(previous):
+        # Route on fresh results and the current input only. The model still sees full history.
+        messages = pendingToolResults(previous) + messages[-1:]
     # System messages are intentionally omitted from normalized contents.
     # If role "system" becomes relevant it can be included, type = LLMMessage
     contents = [
         f"segment_{message.role} {message.content}"
-        for message in request.messages
+        for message in messages
         if (type(message) is LLMMessage and message.role == "user")
         or (type(message) is LLMToolCallMessage and message.role == "assistant")
         or (type(message) is LLMToolCallResponseMessage and message.role == "tool")
@@ -409,3 +413,63 @@ def llmResponseToSExpr(response: LLMResponse) -> str:
         for call in response.calls:
             sexpr = sexpr + llmToolCallToSExpr(call)
         return sexpr + ")"
+
+
+def pendingToolResults(messages):
+    """Keep only the calls and results appended since the last model request."""
+    start = len(messages)
+    while start and messages[start - 1].role == "tool":
+        start -= 1
+    if 0 < start < len(messages) and messages[start - 1].role == "assistant":
+        return messages[start - 1:]
+    return []
+
+
+def retainToolHistory(messages, budget):
+    """Keep the latest tool turn intact. Only older turns count against maxHistory."""
+    budget = int(budget)
+    turns = []
+    end = len(messages)
+    for i in range(len(messages) - 1, -1, -1):
+        # A wake or a new user message can carry over pending calls without their prompt.
+        if messages[i].role != "user" and not (i == 0 and messages[i].role == "assistant"):
+            continue
+        turn = messages[i:end]
+        end = i
+        sizes = [len(m.content or "") for m in turn if m.role == "tool"]
+        if not sizes:
+            continue
+        if not turns:
+            # The loop already applies maxFeedback to each fresh result.
+            turns.append(turn)
+            continue
+
+        budget -= sum(len(m.content or "") for m in turn if m.role != "tool")
+        calls = (call for m in turn if m.role == "assistant" for call in m.calls)
+        for call in calls:
+            budget -= len(json.dumps([call.id, call.name, call.arguments], ensure_ascii=False))
+        size = sum(sizes)
+        if size <= budget:
+            turns.append(turn)
+            budget -= size
+            continue
+
+        # Keep short results whole, then share the remaining space among long ones.
+        for n, length in enumerate(sorted(sizes)):
+            limit = budget // (len(sizes) - n)
+            if length > limit:
+                break
+            budget -= length
+
+        # Symmetric cuts replace the previous marker when a preview shrinks again.
+        marker = "\n[truncated]\n"
+        if limit >= len(marker) + 2:
+            half = (limit - len(marker)) // 2
+            for j, message in enumerate(turn):
+                if message.role == "tool" and len(message.content or "") > limit:
+                    text = message.content[:half] + marker + message.content[-half:]
+                    turn[j] = llmToolCallResponseMessage("tool", message.callid, text)
+            turns.append(turn)
+        break
+
+    return [m for turn in reversed(turns) for m in turn]

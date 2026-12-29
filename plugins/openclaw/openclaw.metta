@@ -52,7 +52,7 @@
 ; newline (matching appendToHistory so the next record stays line-anchored
 ; for TS_RE / around_time), and creates history.metta if missing. The path
 ; is built with projectRootDirectory/joinPath (same as
-; pluginWorkflowInstructionsDir in workflow.metta) instead of library.
+; pluginWorkflowCoreSkillsDir in workflow.metta) instead of library.
 (= (openclaw-collect-results $iteration)
     (let $results (repr (py-call (openclaw.take_completed)))
         (if (> (string_length $results) 0)
