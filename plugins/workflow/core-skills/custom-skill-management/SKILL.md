@@ -94,9 +94,10 @@ rules. If the user asks for such a name, propose a valid one instead.
 - Compose the files using the templates below.
 - Write `skill.metta` first if needed, then `SKILL.md` last:
   `(custom-skill-write <skill-name>_in_quotes "SKILL.md" "content")`
-- Every call must return `WRITE-VERIFIED`. If `SKILL.md` fails validation
-  (frontmatter, `name`, `description` length or 500-line limit), fix it and
-  write again. On other failures report them to the user and go to Finish.
+- Every call must return `WRITE-VERIFIED`. If `SKILL.md` (frontmatter, `name`,
+  `description` length or 500-line limit) or `skill.metta` (MeTTa syntax) fails
+  validation, fix it and write again. On other failures report them to the user
+  and go to Finish.
 
 ## Edit
 ### Step E1 - Choose the skill
@@ -127,9 +128,10 @@ rules. If the user asks for such a name, propose a valid one instead.
 - Apply the agreed changes to the freshly read content and write every changed
   file in full, not only the changed part:
   `(custom-skill-write <skill-name>_in_quotes "SKILL.md" "full new content")`
-- Every call must return `WRITE-VERIFIED`. If `SKILL.md` fails validation
-  (frontmatter, `name`, `description` length or 500-line limit), fix it and
-  write again. On other failures report them to the user and go to Finish.
+- Every call must return `WRITE-VERIFIED`. If `SKILL.md` (frontmatter, `name`,
+  `description` length or 500-line limit) or `skill.metta` (MeTTa syntax) fails
+  validation, fix it and write again. On other failures report them to the user
+  and go to Finish.
 
 ## Delete
 ### Step D1 - Choose the skill

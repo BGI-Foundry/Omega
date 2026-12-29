@@ -1,3 +1,4 @@
+!(import! &self (library lib_import))
 !(import! &self ./tests/lib/utils)
 !(import! &self ../src/helper.py)
 !(import! &self ../src/fileio.py)
@@ -416,7 +417,6 @@
 !(change-state! &test-custom-skills-dir (joinPath ((memoryDirectory) "workflow" "custom-skills")))
 !(test (py-call (fileio.prepare_workflow_directory (memoryDirectory) (pluginWorkflowMemoryDir))) True)
 !(test (py-call (fileio.prepare_custom_skills_directory (memoryDirectory) (pluginWorkflowCustomSkillsDir))) True)
-!(test (workflow-memory-root) (memoryDirectory))
 
 !(workflow-refresh-list)
 !(test (contains-text (workflows-available-text) "<skill><name>custom-skill-management</name><description>Create, edit and delete custom skills") True)
@@ -437,6 +437,14 @@
    (progn
      (test (contains-text $res "WRITE-FAILED") True)
      (test (contains-text $res "protected core skill") True)))
+!(let $res (custom-skill-write "custom-skill-management" "skill.metta" "(broken")
+   (progn
+     (test (contains-text $res "WRITE-FAILED") True)
+     (test (contains-text $res "protected core skill") True)))
+!(test (contains-text (custom-skill-write "broken-skill" "skill.metta" "(skill broken-run \"Run\" ()") "WRITE-FAILED") True)
+!(test (contains-text (custom-skill-write "broken-skill" skill.metta "(skill broken-run \"Run\" ()") "WRITE-FAILED") True)
+!(test (contains-text (custom-skill-write "broken-skill" "skill.metta" "(skill broken-run \"Run\" ()))") "WRITE-FAILED") True)
+!(test (exists-directory (joinPath ((pluginWorkflowCustomSkillsDir) "broken-skill"))) False)
 
 ;; Create a custom skill without skill.metta and verify loading succeeds (optional skill.metta).
 !(test (contains-text
@@ -502,5 +510,23 @@
 !(test (contains-text (custom-skill-delete "custom-skill-management") "DELETE-VERIFIED") True)
 !(test (custom-skill-list) ())
 !(collapse (workflow-unload-skills))
+
+;; A skill with a malformed skill.metta returns an Error on load and
+;; leaves no active workflow or prompt extension.
+!(make-dirs (joinPath ((pluginWorkflowCustomSkillsDir) "broken-import")))
+!(py-call (fileio.write_file
+   (joinPath ((pluginWorkflowCustomSkillsDir) "broken-import" "SKILL.md"))
+   "---\nname: broken-import\ndescription: Skill with broken skill.metta\n---\nBroken body\n"))
+!(py-call (fileio.write_file
+   (joinPath ((pluginWorkflowCustomSkillsDir) "broken-import" "skill.metta"))
+   "(skill broken-import-run \"Broken\" ()\n"))
+!(workflow-refresh-list)
+!(test (let $res (collapse (workflow-load-skills broken-import))
+         (if (= (cons (cons Error (cons $_ ($msg))) ()) $res)
+           (contains-text $msg "failed to import skill.metta")
+           False))
+       True)
+!(test (get-state &workflow_active_name) "")
+!(test (collapse (active-workflow-text)) ())
 
 !(py-call (.cleanup (get-state &test-workspace)))

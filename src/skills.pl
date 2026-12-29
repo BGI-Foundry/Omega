@@ -57,6 +57,29 @@ read_metta_tool_expression(Text, Code) :-
     ; true
     ).
 
+% Validate MeTTa file syntax using PeTTa's own reader/parser without registering
+% predicates or executing !(...) expressions. Returns "" when valid, or the error text.
+validate_metta_syntax(Text, ErrorMsg) :-
+    catch(
+        (
+            string_codes(Text, Cs),
+            strip(Cs, 0, Codes),
+            ( phrase(top_forms(Forms, 1), Codes) -> true
+            ; throw(error(syntax_error('invalid MeTTa syntax'), none))
+            ),
+            maplist(check_metta_form, Forms),
+            ErrorMsg = ""
+        ),
+        E,
+        ( E = error(syntax_error(Msg), _) -> atom_string(Msg, ErrorMsg)
+        ; format(string(ErrorMsg), '~w', [E])
+        )
+    ),
+    !.
+
+check_metta_form(form(S)) :- sread(S, _).
+check_metta_form(runnable(S)) :- sread(S, _).
+
 first_char(Str, C) :- sub_string(Str, 0, 1, _, C).
 
 gc(true) :- garbage_collect,

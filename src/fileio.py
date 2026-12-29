@@ -476,8 +476,8 @@ def custom_skill_read(memory_dir, custom_dir, skill_name, filename):
         return ["error", f"ERROR: could not read {skill_name}/{filename}: {exc}"]
 
 
-def custom_skill_write(memory_dir, custom_dir, skill_name, filename, content) -> str:
-    """Create or overwrite SKILL.md or skill.metta for a custom skill without following symlinks."""
+def validate_custom_skill_write_target(skill_name, filename) -> str:
+    """Return a WRITE-FAILED error if (skill_name, filename) cannot be written, else ''."""
     skill_name = str(skill_name)
     filename = str(filename)
     if filename not in CUSTOM_SKILL_FILES:
@@ -492,6 +492,16 @@ def custom_skill_write(memory_dir, custom_dir, skill_name, filename, content) ->
             f"WRITE-FAILED file={skill_name}/{filename}: "
             f"'{skill_name}' is a protected core skill and cannot be modified or overridden"
         )
+    return ""
+
+
+def custom_skill_write(memory_dir, custom_dir, skill_name, filename, content) -> str:
+    """Create or overwrite SKILL.md or skill.metta for a custom skill without following symlinks."""
+    skill_name = str(skill_name)
+    filename = str(filename)
+    err = validate_custom_skill_write_target(skill_name, filename)
+    if err:
+        return err
     try:
         # Validate UTF-8 encoding before creating directories so invalid content leaves no empty folder.
         str(content).encode("utf-8")
@@ -511,10 +521,7 @@ def custom_skill_delete(memory_dir, custom_dir, skill_name) -> str:
     try:
         with _open_custom_skills_directory(memory_dir, custom_dir, create=False) as (custom_path, custom_fd):
             target = os.path.join(custom_path, skill_name)
-            try:
-                st = os.stat(skill_name, dir_fd=custom_fd, follow_symlinks=False)
-            except FileNotFoundError:
-                return f"DELETE-FAILED file={skill_name}: custom skill not found"
+            st = os.stat(skill_name, dir_fd=custom_fd, follow_symlinks=False)
             if not stat.S_ISDIR(st.st_mode):
                 return f"DELETE-FAILED file={target}: path is not a directory"
             _rmtree_fd(custom_fd, skill_name)

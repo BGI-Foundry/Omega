@@ -22,7 +22,15 @@
        (Error (quote (custom-skill-read $name $file)) (string_concat "" (car-atom (cdr-atom $result)))))))
 
 (= (custom-skill-write $name $file $content)
-   (string_concat "" (py-call (skill_catalog.write_custom_skill (workflow-memory-root) (pluginWorkflowCustomSkillsDir) $name $file $content))))
+   (let $err (string_concat "" (py-call (fileio.validate_custom_skill_write_target $name $file)))
+     (if (> (string_length $err) 0)
+       $err
+       (let $syntax-err (if (== (string_concat "" $file) "skill.metta")
+                          (validate_metta_syntax $content)
+                          "")
+         (if (> (string_length $syntax-err) 0)
+           (strings-concat ("WRITE-FAILED file=" (string_concat "" $name) "/skill.metta: " $syntax-err))
+           (string_concat "" (py-call (skill_catalog.write_custom_skill (workflow-memory-root) (pluginWorkflowCustomSkillsDir) $name $file $content))))))))
 
 (= (custom-skill-delete $name)
    (string_concat "" (py-call (fileio.custom_skill_delete (workflow-memory-root) (pluginWorkflowCustomSkillsDir) $name))))

@@ -36,11 +36,11 @@ from typing import Optional, Union
 import yaml
 
 from fileio import (
-    CUSTOM_SKILL_FILES,
     MAX_SKILL_NAME_LENGTH,
     SKILL_NAME_RE,
     custom_skill_write,
     is_protected_core_skill,
+    validate_custom_skill_write_target,
     validate_file_or_folder_name,
     validate_skill_name,
 )
@@ -52,10 +52,8 @@ SKILL_FILE = "SKILL.md"
 TOOLS_FILE = "skill.metta"
 LEGACY_DESCRIPTION_FILE = "description.txt"
 
-MAX_NAME_LENGTH = MAX_SKILL_NAME_LENGTH
 MAX_DESCRIPTION_LENGTH = 1024
 MAX_SKILL_LINES = 500
-VALID_NAME = SKILL_NAME_RE
 
 # A top-level `key: value` line whose value is not quoted and is not a block
 # scalar. Used to quote values that contain ": ", which plain YAML rejects.
@@ -155,9 +153,9 @@ def _warn_about_name(path: str, directory: str, name) -> None:
     if name != directory:
         logger.warning(f"Workflow {path}: frontmatter name '{name}' differs from the directory name,"
                        f" the workflow is listed as '{directory}'")
-    if len(name) > MAX_NAME_LENGTH:
-        logger.warning(f"Workflow {path}: name is longer than {MAX_NAME_LENGTH} characters")
-    if not VALID_NAME.fullmatch(name):
+    if len(name) > MAX_SKILL_NAME_LENGTH:
+        logger.warning(f"Workflow {path}: name is longer than {MAX_SKILL_NAME_LENGTH} characters")
+    if not SKILL_NAME_RE.fullmatch(name):
         logger.warning(f"Workflow {path}: name may only contain lowercase letters, digits"
                        f" and single hyphens between them")
 
@@ -192,7 +190,7 @@ def _validate_entry(
 
     name = fields.get("name")
     if strict_name:
-        if name is None:
+        if name is None or (isinstance(name, str) and not name.strip()):
             return Rejected(path, "the frontmatter has no name")
         if not isinstance(name, str):
             return Rejected(
@@ -200,8 +198,6 @@ def _validate_entry(
                 f'frontmatter name must be a quoted string (YAML parsed it as {type(name).__name__}); '
                 f'quote it as name: "{directory}"',
             )
-        if not name.strip():
-            return Rejected(path, "the frontmatter has no name")
         if name != directory:
             return Rejected(path, f"frontmatter name '{name}' must match skill name '{directory}'")
         if not validate_skill_name(name):
@@ -227,12 +223,10 @@ def write_custom_skill(memory_dir, custom_dir, skill_name, filename, content) ->
     """Validate SKILL.md frontmatter when writing SKILL.md, then write through fileio."""
     skill_name = str(skill_name)
     filename = str(filename)
-    if (
-        filename in CUSTOM_SKILL_FILES
-        and validate_skill_name(skill_name)
-        and not is_protected_core_skill(skill_name)
-        and filename == SKILL_FILE
-    ):
+    err = validate_custom_skill_write_target(skill_name, filename)
+    if err:
+        return err
+    if filename == SKILL_FILE:
         problem = validate_skill_text(content, skill_name)
         if problem:
             return f"WRITE-FAILED file={skill_name}/{filename}: {problem}"

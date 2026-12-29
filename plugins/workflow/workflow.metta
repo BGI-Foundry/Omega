@@ -129,11 +129,14 @@
                      (let $content (read-file $path)
                        (progn
                          (log INFO "workflow-plugin" (strings-concat ("Loading workflow skills for: " $name)))
-                         (add-workflow-skills $base $name)
-                         (add-prompt-extension workflow_active_skills (active-skills $content))
-                         (change-state! &workflow_active_name $name)
-                         (send (strings-concat ("Loaded workflow: " $name
-                                                ". Instructions active in context until completion."))))))))))))
+                         (let $loaded (add-workflow-skills $base $name)
+                           (case $loaded
+                             (((Error $cmd $msg) (Error $cmd $msg))
+                              ($_ (progn
+                                    (add-prompt-extension workflow_active_skills (active-skills $content))
+                                    (change-state! &workflow_active_name $name)
+                                    (send (strings-concat ("Loaded workflow: " $name
+                                                           ". Instructions active in context until completion.")))))))))))))))))
        (Error (quote (workflow-load-skills $name)) (strings-concat ("ERROR: There is an active workflow: " $active ". Unload it before loading new one"))))))
 
 (= (workflow-unload-skills)
@@ -158,11 +161,15 @@
 (= (add-workflow-skills $base $name)
    (let $path (joinPath ($base $name "skill"))
      (if (exists-file (joinPath ($base $name "skill.metta")))
-            (progn
-              (import! &workflow_skills $path)
-              (collapse (match &workflow_skills (skill $func $desc $args) (add-skill $func $desc $args)))
-              (strings-concat ("Workflow MeTTa-skills loaded: " $name))
-              )
+            (if (== () (collapse (import! &workflow_skills $path)))
+              (progn
+                (remove-all-atoms &workflow_skills)
+                (log ERROR "workflow-plugin" (strings-concat ("Failed to import skill.metta for workflow: " $name)))
+                (Error (quote (workflow-load-skills $name))
+                       (strings-concat ("ERROR: failed to import skill.metta for workflow " $name))))
+              (progn
+                (collapse (match &workflow_skills (skill $func $desc $args) (add-skill $func $desc $args)))
+                (strings-concat ("Workflow MeTTa-skills loaded: " $name))))
             (strings-concat ("Workflow has no MeTTa-skills: " $name)))))
 
 ; to load skills descriptions
