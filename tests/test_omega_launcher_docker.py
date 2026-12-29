@@ -10,7 +10,6 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[1]
 LAUNCHER = REPO_ROOT / "scripts" / "omega"
 IMAGE = "test/omega:new"
-MIGRATION_LABEL = "omega.memory-migration"
 
 FAKE_DOCKER = r'''#!/usr/bin/env python3
 import os
@@ -26,7 +25,6 @@ root = Path(os.environ["FAKE_DOCKER_ROOT"])
 volumes = root / "volumes"
 containers = root / "containers"
 mounts_dir = root / "mounts"
-labels_dir = root / "labels"
 args = sys.argv[1:]
 
 with open(root / "calls.log", "a", encoding="utf-8") as log:
@@ -55,7 +53,7 @@ if args[:2] == ["volume", "create"]:
     print(args[2])
     sys.exit(0)
 if args[:2] == ["volume", "rm"]:
-    if os.environ.get("FAKE_DOCKER_FAIL_VOLUME_RM") or not volume(args[2]).is_dir():
+    if not volume(args[2]).is_dir():
         sys.exit(1)
     users = containers_using(args[2])
     if users:
@@ -71,33 +69,9 @@ if args[:1] == ["rm"]:
         sys.exit(0 if "-f" in args else 1)
     (containers / name).unlink()
     (mounts_dir / name).unlink(missing_ok=True)
-    (labels_dir / name).unlink(missing_ok=True)
     sys.exit(0)
-if args[:1] == ["ps"]:
-    filters = [args[index + 1].split("=", 1) for index, option in enumerate(args) if option == "--filter"]
-    names = sorted(path.name for path in containers.iterdir())
-    for key, value in filters:
-        if key == "volume":
-            names = [user for user in containers_using(value) if user in names]
-        elif key == "label":
-            names = [name for name in names
-                     if (labels_dir / name).exists() and value in (labels_dir / name).read_text().split()]
-    print("\n".join(names))
-    sys.exit(0)
-if args[:2] == ["container", "inspect"]:
+if args[:1] == ["stop"]:
     sys.exit(0 if (containers / args[-1]).exists() else 1)
-if args[:1] == ["inspect"]:
-    state = containers / args[-1]
-    if not state.exists():
-        sys.exit(1)
-    print("true" if state.read_text().strip() == "running" else "false")
-    sys.exit(0)
-if args[:1] in (["stop"], ["start"]):
-    state = containers / args[-1]
-    if not state.exists():
-        sys.exit(1)
-    state.write_text("running" if args[0] == "start" else "exited")
-    sys.exit(0)
 if args[:1] == ["run"]:
     mounts = {}
     entrypoint = None
@@ -115,7 +89,7 @@ if args[:1] == ["run"]:
             index += 2
         elif option in (
             "--entrypoint", "--user", "--group-add", "--network", "-e",
-            "--name", "--security-opt", "--tmpfs", "--label"
+            "--name", "--security-opt", "--tmpfs"
         ):
             if option == "--entrypoint":
                 entrypoint = args[index + 1]
@@ -138,11 +112,6 @@ if args[:1] == ["run"]:
             sys.exit(f"Image pull failed: {image}")
         image_cache.write_text("\n".join([*cached_images, image]) + "\n")
         print(f"Pulled image: {image}", file=sys.stderr)
-    sources = set(mounts.values())
-    if os.environ.get("FAKE_DOCKER_FAIL_MARKER_CHECK") and "echo migrated" in " ".join(command):
-        sys.exit(1)
-    if os.environ.get("FAKE_DOCKER_FAIL_COPY") and {"omegaclaw-memory", "omega-memory"} <= sources:
-        sys.exit(1)
     for target, source in mounts.items():
         if "/" in source:
             continue
@@ -168,21 +137,6 @@ if args[:1] == ["run"]:
             script = script.replace(PROMPTS_PATH, str(root / "image-prompts"))
         environment = os.environ.copy()
         environment["TMPDIR"] = str(root)
-        if os.environ.get("FAKE_DOCKER_CP_FAILS") and {"omegaclaw-memory", "omega-memory"} <= sources:
-            failing_bin = root / "failing-bin"
-            failing_bin.mkdir(exist_ok=True)
-            failing_cp = failing_bin / "cp"
-            failing_cp.write_text(
-                "#!/bin/sh\n"
-                f"if [ ! -e '{root / 'cp-failed'}' ]; then\n"
-                f"    : > '{root / 'cp-failed'}'\n"
-                "    echo 'cp: No space left on device' >&2\n"
-                "    exit 1\n"
-                "fi\n"
-                f"exec '{shutil.which('cp')}' \"$@\"\n"
-            )
-            failing_cp.chmod(0o755)
-            environment["PATH"] = f"{failing_bin}{os.pathsep}{environment['PATH']}"
         sys.exit(subprocess.run(["sh", "-c", script], env=environment).returncode)
 sys.exit(0)
 '''
@@ -194,7 +148,6 @@ def docker_root(tmp_path):
     (root / "volumes").mkdir(parents=True)
     (root / "containers").mkdir()
     (root / "mounts").mkdir()
-    (root / "labels").mkdir()
     (root / "cached-images").write_text(IMAGE + "\n")
     image_memory = root / "image-memory"
     (image_memory / "chroma_db").mkdir(parents=True)
@@ -213,20 +166,6 @@ def docker_root(tmp_path):
     return root
 
 
-def _install_omegaclaw(root, running=True):
-    old = root / "volumes" / "omegaclaw-memory"
-    (old / "chroma_db").mkdir(parents=True)
-    (old / "chroma_db" / "chroma.sqlite3").write_text("old long-term memory")
-    (old / ".channel").mkdir()
-    (old / ".channel" / "authenticated-user.json").write_text('{"user": "owner"}')
-    (old / "history.metta").write_text("(old history)\n")
-    (old / "prompt.txt").write_text("omegaclaw prompt\n")
-    (old / "prompt_ASICloud.txt").write_text("omegaclaw asicloud prompt\n")
-    (old / "saved note.txt").write_text("kept by the agent")
-    (root / "containers" / "omegaclaw").write_text("running" if running else "exited")
-    return old
-
-
 def _snapshot(directory):
     return {
         str(path.relative_to(directory)): path.read_text() if path.is_file() else None
@@ -234,19 +173,11 @@ def _snapshot(directory):
     }
 
 
-def _launcher(root, *arguments, fail_copy=False, fail_cp=False, fail_volume_rm=False, fail_marker_check=False):
+def _launcher(root, *arguments):
     environment = os.environ.copy()
     environment["PATH"] = f"{root.parent / 'bin'}{os.pathsep}{environment['PATH']}"
     environment["FAKE_DOCKER_ROOT"] = str(root)
     environment["ASI_API_KEY"] = "test-token"
-    if fail_copy:
-        environment["FAKE_DOCKER_FAIL_COPY"] = "1"
-    if fail_cp:
-        environment["FAKE_DOCKER_CP_FAILS"] = "1"
-    if fail_volume_rm:
-        environment["FAKE_DOCKER_FAIL_VOLUME_RM"] = "1"
-    if fail_marker_check:
-        environment["FAKE_DOCKER_FAIL_MARKER_CHECK"] = "1"
     return subprocess.run(
         [str(LAUNCHER), *arguments],
         cwd=REPO_ROOT,
@@ -268,10 +199,6 @@ def _started_agent(root):
 
 def _read(path):
     return path.read_text() if path.is_file() else None
-
-
-def _container_state(root, name):
-    return (root / "containers" / name).read_text()
 
 
 @pytest.mark.parametrize("command", ["-h", "-v", "stop", "clean"])
@@ -313,81 +240,10 @@ def test_start_accepts_supported_channel(docker_root, monkeypatch, channel):
     assert _started_agent(docker_root)
 
 
-@pytest.mark.parametrize("interrupted", [False, True])
-def test_migration_recovery_links_use_release_tag(docker_root, interrupted):
-    if interrupted:
-        _interrupted_migration(docker_root, image_files=True)
-    else:
-        _install_omegaclaw(docker_root)
-
-    result = _launcher(docker_root, "start", "-d", IMAGE)
-
-    assert result.returncode == 0, result.stderr
-    links = [
-        line.removeprefix("Recovery instructions: ")
-        for line in result.stderr.splitlines()
-        if line.startswith("Recovery instructions: ")
-    ]
-    expected = (
-        "https://github.com/BGI-Foundry/Omega/blob/v0.1.22/"
-        "docs/reference-memory-migration.md#recovering-an-interrupted-memory-migration"
-    )
-    assert links == [expected] * (2 if interrupted else 1)
-
-
-def test_first_start_copies_old_memory_except_prompts(docker_root):
-    _install_omegaclaw(docker_root)
-
-    result = _launcher(docker_root, "start", "-d", IMAGE)
-
-    assert result.returncode == 0, result.stderr
-    new = docker_root / "volumes" / "omega-memory"
-    assert _read(new / "history.metta") == "(old history)\n"
-    assert _read(new / "chroma_db" / "chroma.sqlite3") == "old long-term memory"
-    assert _read(new / ".channel" / "authenticated-user.json") == '{"user": "owner"}'
-    assert _read(new / "saved note.txt") == "kept by the agent"
-    assert not (new / "prompt.txt").exists()
-    assert not (new / "prompt_ASICloud.txt").exists()
-    assert not (new / "tg_prompt.txt").exists()
-    assert any("--volume omega-state:/var/lib/omega-state" in call for call in _calls(docker_root))
-    assert _started_agent(docker_root)
-
-
-def test_first_start_keeps_old_volume_contents(docker_root):
-    old = _install_omegaclaw(docker_root)
-    before = _snapshot(old)
-
-    result = _launcher(docker_root, "start", "-d", IMAGE)
-
-    assert result.returncode == 0, result.stderr
-    after = _snapshot(old)
-    assert {path: after[path] for path in before} == before
-
-
-def test_first_start_stops_running_old_container_before_copy(docker_root):
-    _install_omegaclaw(docker_root, running=True)
-
-    result = _launcher(docker_root, "start", "-d", IMAGE)
-
-    assert result.returncode == 0, result.stderr
-    assert _container_state(docker_root, "omegaclaw") == "exited"
-    calls = _calls(docker_root)
-    assert calls.index("stop omegaclaw") < calls.index("volume create omega-memory")
-
-
-def test_stopped_old_container_stays_stopped(docker_root):
-    _install_omegaclaw(docker_root, running=False)
-
-    result = _launcher(docker_root, "start", "-d", IMAGE)
-
-    assert result.returncode == 0, result.stderr
-    assert _container_state(docker_root, "omegaclaw") == "exited"
-    assert _read(docker_root / "volumes" / "omega-memory" / "history.metta") == "(old history)\n"
-
-
-def test_start_after_clean_does_not_bring_old_memory_back(docker_root):
-    _install_omegaclaw(docker_root)
+def test_start_after_clean_begins_with_image_memory(docker_root):
+    history = docker_root / "volumes" / "omega-memory" / "history.metta"
     assert _launcher(docker_root, "start", "-d", IMAGE).returncode == 0
+    history.write_text("(old history)\n")
     assert (docker_root / "volumes" / "omega-state").exists()
     assert _launcher(docker_root, "clean").returncode == 0
     assert not (docker_root / "volumes" / "omega-state").exists()
@@ -395,20 +251,7 @@ def test_start_after_clean_does_not_bring_old_memory_back(docker_root):
     result = _launcher(docker_root, "start", "-d", IMAGE)
 
     assert result.returncode == 0, result.stderr
-    assert _read(docker_root / "volumes" / "omega-memory" / "history.metta") == ""
-
-
-def test_existing_new_volume_is_left_untouched(docker_root):
-    _install_omegaclaw(docker_root)
-    new = docker_root / "volumes" / "omega-memory"
-    new.mkdir()
-    (new / "history.metta").write_text("(new history)\n")
-
-    result = _launcher(docker_root, "start", "-d", IMAGE)
-
-    assert result.returncode == 0, result.stderr
-    assert _snapshot(new) == {"history.metta": "(new history)\n"}
-    assert _container_state(docker_root, "omegaclaw") == "running"
+    assert _read(history) == ""
 
 
 def test_start_removes_legacy_prompts_from_memory_volume(docker_root):
@@ -450,36 +293,28 @@ def test_start_replaces_existing_prompts_on_legacy_image(docker_root):
         assert _read(memory / name) == _read(image_memory / name)
 
 
-def test_without_old_volume_agent_starts_on_image_memory(docker_root):
+def test_first_start_uses_image_memory(docker_root):
     result = _launcher(docker_root, "start", "-d", IMAGE)
 
     assert result.returncode == 0, result.stderr
     assert _started_agent(docker_root)
     assert _snapshot(docker_root / "volumes" / "omega-memory") == _snapshot(docker_root / "image-memory")
-    assert not (docker_root / "volumes" / "omegaclaw-memory").exists()
 
 
-def _memory_import_arguments(docker_root, tmp_path):
+def test_memory_import_starts_agent_without_touching_live_memory(docker_root):
     transfer = docker_root / "volumes" / "omega-memory-transfer"
     transfer.mkdir()
     (transfer / "memory.tar.gz").touch()
-    return (
-        "start",
-        "-d",
-        IMAGE,
-        "--memory-import",
-        "memory.tar.gz",
-    )
+    memory = docker_root / "volumes" / "omega-memory"
+    memory.mkdir()
+    (memory / "history.metta").write_text("(kept history)\n")
 
-
-def test_memory_import_skips_migration(docker_root, tmp_path):
-    _install_omegaclaw(docker_root)
-
-    result = _launcher(docker_root, *_memory_import_arguments(docker_root, tmp_path))
+    result = _launcher(docker_root, "start", "-d", IMAGE, "--memory-import", "memory.tar.gz")
 
     assert result.returncode == 0, result.stderr
-    assert _read(docker_root / "volumes" / "omega-memory" / "history.metta") == ""
-    assert _container_state(docker_root, "omegaclaw") == "running"
+    assert _snapshot(memory) == {"history.metta": "(kept history)\n"}
+    run = next(call for call in _calls(docker_root) if call.startswith("run -d"))
+    assert "MEMORY_IMPORT_MODE=overwrite" in run
 
 
 def test_missing_memory_import_does_not_replace_agent_container(docker_root):
@@ -611,329 +446,6 @@ def test_memory_delete_requires_an_existing_volume(docker_root):
     assert not any(call.startswith("run ") for call in _calls(docker_root))
 
 
-def test_failed_copy_restores_previous_state(docker_root):
-    old = _install_omegaclaw(docker_root, running=True)
-    before = _snapshot(old)
-
-    result = _launcher(docker_root, "start", "-d", IMAGE, fail_copy=True)
-
-    assert result.returncode != 0
-    assert not (docker_root / "volumes" / "omega-memory").exists()
-    assert _container_state(docker_root, "omegaclaw") == "running"
-    assert _snapshot(old) == before
-    assert not _started_agent(docker_root)
-
-
-def test_failed_file_copy_restores_previous_state(docker_root):
-    old = _install_omegaclaw(docker_root, running=True)
-    before = _snapshot(old)
-
-    result = _launcher(docker_root, "start", "-d", IMAGE, fail_cp=True)
-
-    assert result.returncode != 0
-    assert not (docker_root / "volumes" / "omega-memory").exists()
-    assert _container_state(docker_root, "omegaclaw") == "running"
-    assert _snapshot(old) == before
-    assert not _started_agent(docker_root)
-
-
-def test_telegram_prompt_is_not_copied_from_old_volume(docker_root):
-    old = _install_omegaclaw(docker_root)
-    (old / "tg_prompt.txt").write_text("dev build telegram prompt\n")
-
-    result = _launcher(docker_root, "start", "-d", IMAGE)
-
-    assert result.returncode == 0, result.stderr
-    assert not (docker_root / "volumes" / "omega-memory" / "tg_prompt.txt").exists()
-
-
-def test_image_without_omega_memory_layout_aborts(docker_root):
-    old = _install_omegaclaw(docker_root, running=True)
-    before = _snapshot(old)
-    shutil.rmtree(docker_root / "image-memory")
-    (docker_root / "image-memory").mkdir()
-
-    result = _launcher(docker_root, "start", "-d", IMAGE)
-
-    assert result.returncode != 0
-    assert not (docker_root / "volumes" / "omega-memory").exists()
-    assert _container_state(docker_root, "omegaclaw") == "running"
-    assert _snapshot(old) == before
-    assert not _started_agent(docker_root)
-
-
-def _interrupted_migration(root, image_files):
-    old = _install_omegaclaw(root, running=False)
-    (old / ".migration-started").write_text("")
-    new = root / "volumes" / "omega-memory"
-    new.mkdir()
-    if image_files:
-        shutil.copytree(root / "image-memory", new, dirs_exist_ok=True)
-    return old, new
-
-
-def test_interrupted_copy_is_redone(docker_root):
-    old, new = _interrupted_migration(docker_root, image_files=True)
-
-    result = _launcher(docker_root, "start", "-d", IMAGE)
-
-    assert result.returncode == 0, result.stderr
-    assert _read(new / "history.metta") == "(old history)\n"
-    assert _read(new / "chroma_db" / "chroma.sqlite3") == "old long-term memory"
-    assert not (new / "prompt.txt").exists()
-    assert (old / ".migrated-to-omega").exists()
-    assert _started_agent(docker_root)
-
-
-def _container_on_volume(root, name, state, volume_names, label=None):
-    (root / "containers" / name).write_text(state)
-    (root / "mounts" / name).write_text(volume_names)
-    if label:
-        (root / "labels" / name).write_text(label)
-
-
-@pytest.mark.parametrize("state", ["exited", "running"])
-def test_interrupted_copy_is_redone_while_omega_container_holds_new_volume(docker_root, state):
-    old, new = _interrupted_migration(docker_root, image_files=True)
-    _container_on_volume(docker_root, "omega", state, "omega-memory")
-
-    result = _launcher(docker_root, "start", "-d", IMAGE)
-
-    assert result.returncode == 0, result.stderr
-    assert "volume is in use" not in result.stderr
-    assert "Removed container omega, it used the partly copied volume omega-memory" in result.stdout
-    assert _read(new / "history.metta") == "(old history)\n"
-    assert _read(new / "chroma_db" / "chroma.sqlite3") == "old long-term memory"
-    assert (old / ".migrated-to-omega").exists()
-    assert _started_agent(docker_root)
-
-
-def test_interrupted_copy_names_other_containers_on_new_volume(docker_root):
-    old, new = _interrupted_migration(docker_root, image_files=True)
-    _container_on_volume(docker_root, "omega-leftover", "exited", "omega-memory")
-    before = _snapshot(new)
-
-    result = _launcher(docker_root, "start", "-d", IMAGE)
-
-    assert result.returncode != 0
-    assert "omega-leftover" in result.stderr
-    assert _snapshot(new) == before
-    assert (docker_root / "containers" / "omega-leftover").exists()
-    assert not (old / ".migrated-to-omega").exists()
-    assert not _started_agent(docker_root)
-
-
-def test_interrupted_copy_keeps_omega_while_another_container_holds_the_volume(docker_root):
-    old, new = _interrupted_migration(docker_root, image_files=True)
-    _container_on_volume(docker_root, "omega", "running", "omega-memory")
-    _container_on_volume(docker_root, "omega-leftover", "exited", "omega-memory")
-    before = _snapshot(new)
-
-    result = _launcher(docker_root, "start", "-d", IMAGE)
-
-    assert result.returncode != 0
-    assert "it is used by containers: omega-leftover." in result.stderr
-    assert _container_state(docker_root, "omega") == "running"
-    assert _snapshot(new) == before
-    assert not _started_agent(docker_root)
-
-
-def test_interrupted_copy_removes_leftover_copy_containers(docker_root):
-    old, new = _interrupted_migration(docker_root, image_files=True)
-    _container_on_volume(docker_root, "musing_haslett", "running", "omegaclaw-memory omega-memory", label=MIGRATION_LABEL)
-
-    result = _launcher(docker_root, "start", "-d", IMAGE)
-
-    assert result.returncode == 0, result.stderr
-    assert _read(new / "history.metta") == "(old history)\n"
-    assert (old / ".migrated-to-omega").exists()
-    assert not (docker_root / "containers" / "musing_haslett").exists()
-    assert _started_agent(docker_root)
-
-
-def test_interrupted_copy_keeps_labelled_containers_on_other_volumes(docker_root):
-    old, new = _interrupted_migration(docker_root, image_files=True)
-    _container_on_volume(docker_root, "other_copier", "running", "omegaclaw-memory", label=MIGRATION_LABEL)
-
-    result = _launcher(docker_root, "start", "-d", IMAGE)
-
-    assert result.returncode == 0, result.stderr
-    assert _read(new / "history.metta") == "(old history)\n"
-    assert (docker_root / "containers" / "other_copier").exists()
-
-
-def test_migration_containers_carry_the_label(docker_root):
-    _install_omegaclaw(docker_root)
-
-    result = _launcher(docker_root, "start", "-d", IMAGE)
-
-    assert result.returncode == 0, result.stderr
-    helper_runs = [
-        call for call in _calls(docker_root)
-        if call.startswith("run --rm") and "--entrypoint sh " in call
-        and "omega-memory:/target" not in call
-    ]
-    assert len(helper_runs) >= 4
-    assert all(f"--label {MIGRATION_LABEL}" in call for call in helper_runs)
-
-
-def test_memory_import_replaces_an_interrupted_copy(docker_root, tmp_path):
-    old, new = _interrupted_migration(docker_root, image_files=True)
-    (new / "history.metta").write_text("(partly copied)\n")
-    _container_on_volume(docker_root, "omega", "exited", "omega-memory")
-
-    result = _launcher(docker_root, *_memory_import_arguments(docker_root, tmp_path))
-
-    assert result.returncode == 0, result.stderr
-    assert _read(new / "history.metta") == ""
-    assert not (old / ".migration-started").exists()
-    assert not (old / ".migrated-to-omega").exists()
-    assert _started_agent(docker_root)
-
-    (new / "history.metta").write_text("(imported and used)\n")
-    again = _launcher(docker_root, "start", "-d", IMAGE)
-
-    assert again.returncode == 0, again.stderr
-    assert _read(new / "history.metta") == "(imported and used)\n"
-
-
-@pytest.mark.parametrize(("flag", "preserved_files", "import_envs"), [
-    ("--only-history", ("chroma_db/chroma.sqlite3",), ("MEMORY_IMPORT_NO_VECTOR=1", "MEMORY_IMPORT_NO_SKILLS=1")),
-    ("--only-vector", ("history.metta",), ("MEMORY_IMPORT_NO_HISTORY=1", "MEMORY_IMPORT_NO_SKILLS=1")),
-    ("--only-skills", ("history.metta", "chroma_db/chroma.sqlite3"), ("MEMORY_IMPORT_NO_HISTORY=1", "MEMORY_IMPORT_NO_VECTOR=1")),
-])
-def test_partial_import_after_interruption_keeps_unselected_memory(
-    docker_root, tmp_path, flag, preserved_files, import_envs
-):
-    old, new = _interrupted_migration(docker_root, image_files=True)
-    contents = b"current memory on the new volume\n"
-    preserved_paths = [new / rel for rel in preserved_files]
-    for preserved in preserved_paths:
-        preserved.write_bytes(contents)
-
-    result = _launcher(docker_root, *_memory_import_arguments(docker_root, tmp_path), flag)
-
-    assert result.returncode == 0, result.stderr
-    for preserved in preserved_paths:
-        assert preserved.is_file() and preserved.read_bytes() == contents
-    assert not (old / ".migration-started").exists()
-    run_calls = [call.split() for call in _calls(docker_root) if call.startswith("run -d")]
-    assert any(all(env in tokens for env in import_envs) for tokens in run_calls)
-
-    again = _launcher(docker_root, "start", "-d", IMAGE)
-
-    assert again.returncode == 0, again.stderr
-    for preserved in preserved_paths:
-        assert preserved.read_bytes() == contents
-
-
-def test_memory_import_keeps_the_interrupted_state_when_the_volume_cannot_be_removed(docker_root, tmp_path):
-    old, new = _interrupted_migration(docker_root, image_files=True)
-    (new / "history.metta").write_text("(partly copied)\n")
-
-    result = _launcher(docker_root, *_memory_import_arguments(docker_root, tmp_path), fail_volume_rm=True)
-
-    assert result.returncode != 0
-    assert (old / ".migration-started").exists()
-    assert _read(new / "history.metta") == "(partly copied)\n"
-    assert not _started_agent(docker_root)
-
-
-def test_run_interrupted_before_the_image_files_is_redone(docker_root):
-    old, new = _interrupted_migration(docker_root, image_files=False)
-
-    result = _launcher(docker_root, "start", "-d", IMAGE)
-
-    assert result.returncode == 0, result.stderr
-    assert _read(new / "history.metta") == "(old history)\n"
-    assert not (new / "prompt.txt").exists()
-    assert _started_agent(docker_root)
-
-
-def test_start_marker_stays_out_of_new_volume(docker_root):
-    _install_omegaclaw(docker_root)
-
-    result = _launcher(docker_root, "start", "-d", IMAGE)
-
-    assert result.returncode == 0, result.stderr
-    assert not (docker_root / "volumes" / "omega-memory" / ".migration-started").exists()
-
-
-def test_copy_is_redone_after_new_volume_could_not_be_removed(docker_root):
-    old = _install_omegaclaw(docker_root, running=True)
-
-    failed = _launcher(docker_root, "start", "-d", IMAGE, fail_copy=True, fail_volume_rm=True)
-
-    assert failed.returncode != 0
-    assert (old / ".migration-started").exists()
-    assert not _started_agent(docker_root)
-
-    result = _launcher(docker_root, "start", "-d", IMAGE)
-
-    assert result.returncode == 0, result.stderr
-    assert _read(docker_root / "volumes" / "omega-memory" / "history.metta") == "(old history)\n"
-    assert _started_agent(docker_root)
-
-
-def test_start_stops_when_markers_cannot_be_read(docker_root):
-    _, new = _interrupted_migration(docker_root, image_files=True)
-    before = _snapshot(new)
-
-    result = _launcher(docker_root, "start", "-d", IMAGE, fail_marker_check=True)
-
-    assert result.returncode != 0
-    assert not _started_agent(docker_root)
-    assert _snapshot(new) == before
-
-
-def test_memory_import_stops_when_markers_cannot_be_read(docker_root, tmp_path):
-    old, new = _interrupted_migration(docker_root, image_files=True)
-    (new / "history.metta").write_text("(partly copied)\n")
-    before = _snapshot(new)
-
-    result = _launcher(docker_root, *_memory_import_arguments(docker_root, tmp_path), fail_marker_check=True)
-
-    assert result.returncode != 0
-    assert "Could not read the migration markers" in result.stderr
-    assert (old / ".migration-started").exists()
-    assert _snapshot(new) == before
-    assert not _started_agent(docker_root)
-
-
-@pytest.mark.parametrize("history", ["(old hi", None])
-def test_interrupted_copy_with_partly_copied_history_is_redone(docker_root, history):
-    old, new = _interrupted_migration(docker_root, image_files=True)
-    if history is None:
-        (new / "history.metta").unlink()
-    else:
-        (new / "history.metta").write_text(history)
-
-    result = _launcher(docker_root, "start", "-d", IMAGE)
-
-    assert result.returncode == 0, result.stderr
-    assert _read(new / "history.metta") == "(old history)\n"
-    assert (old / ".migrated-to-omega").exists()
-    assert _started_agent(docker_root)
-
-
-@pytest.mark.parametrize("history", ["(imported and used)\n", "(old history)\n(used after import)\n"])
-def test_interrupted_copy_keeps_memory_that_is_not_a_partial_copy(docker_root, history):
-    old, new = _interrupted_migration(docker_root, image_files=True)
-    (new / "history.metta").write_text(history)
-    _container_on_volume(docker_root, "omega", "exited", "omega-memory")
-    before = _snapshot(new)
-
-    result = _launcher(docker_root, "start", "-d", IMAGE)
-
-    assert result.returncode != 0
-    assert "docker volume rm omega-memory" in result.stderr
-    assert ".migration-started" in result.stderr
-    assert _snapshot(new) == before
-    assert (old / ".migration-started").exists()
-    assert _container_state(docker_root, "omega") == "exited"
-    assert not _started_agent(docker_root)
-
-
 def test_unlabeled_state_volume_is_preserved(docker_root):
     archive = docker_root / "volumes" / "omega-state" / "backup.tar.gz"
     archive.parent.mkdir()
@@ -1027,20 +539,6 @@ def test_start_merges_legacy_workflow_space_without_overwriting_existing_files(d
     assert _read(memory / "workflow_space" / "research" / "shared" / "02_plan.md") == "legacy plan\n"
     assert not (memory / "workflow_space" / "research" / "old-plan").exists()
     assert "was not overwritten" in result.stderr
-
-
-def test_first_start_migrates_workflow_space_from_omegaclaw_volume(docker_root):
-    old = _install_omegaclaw(docker_root)
-    (old / "workflow_space" / "research" / "legacy-study").mkdir(parents=True)
-    (old / "workflow_space" / "research" / "legacy-study" / "02_plan.md").write_text("from omegaclaw\n")
-
-    result = _launcher(docker_root, "start", "-d", IMAGE)
-
-    assert result.returncode == 0, result.stderr
-    new = docker_root / "volumes" / "omega-memory"
-    assert not (new / "workflow_space").exists()
-    assert _read(new / "workflow" / "space" / "research" / "legacy-study" / "02_plan.md") == "from omegaclaw\n"
-    assert _read(old / "workflow_space" / "research" / "legacy-study" / "02_plan.md") == "from omegaclaw\n"
 
 
 @pytest.mark.parametrize("link_path", ["workflow_space", "workflow", "workflow/space"])
