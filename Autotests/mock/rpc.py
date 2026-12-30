@@ -419,9 +419,9 @@ class Rpc:
 
     def request(self, method, param):
         id = self._get_next_request_id()
-        self._ipc.send(Request(id, method, param).to_data())
         future = Future()
         self._futures.map(lambda f: f | { id: future })
+        self._ipc.send(Request(id, method, param).to_data())
         return future
 
     def start(self):
