@@ -72,7 +72,7 @@ TOOLS = [SEND, NOP, SHELL]
 def make_request(tools=None):
     return P.llmRequest(P.llmRequestMessage("system", "You are an agent."),
                         [P.llmRequestMessage("user", "hello")],
-                        6000, "medium", TOOLS if tools is None else tools)
+                        32768, "medium", TOOLS if tools is None else tools)
 
 
 def parameters_of(tool_obj):
@@ -217,7 +217,7 @@ def test_chat_tool_choice_is_required(chat_provider):
 
 def test_chat_uses_max_tokens(chat_provider):
     raw = chat_provider.convert_request(make_request())
-    assert raw["max_tokens"] == 6000
+    assert raw["max_tokens"] == 32768
     assert "max_output_tokens" not in raw
 
 
@@ -264,7 +264,7 @@ def test_responses_tool_choice_is_required():
 
 def test_responses_uses_max_output_tokens():
     raw = make_openai(FakeCreate()).convert_request(make_request())
-    assert raw["max_output_tokens"] == 6000
+    assert raw["max_output_tokens"] == 32768
     assert "max_tokens" not in raw
 
 
@@ -323,5 +323,5 @@ def test_registered_wrapper_sends_converted_tool_fields(monkeypatch, name):
     sent = create.calls[0]
     assert sent["tools"] == [chat_form(t) for t in TOOLS]
     assert sent["tool_choice"] == "required"
-    assert sent["max_tokens"] == 6000
+    assert sent["max_tokens"] == 32768
     assert all(item["function"]["strict"] is True for item in sent["tools"])

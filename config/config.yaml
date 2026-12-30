@@ -11,7 +11,7 @@ sleepInterval: 1
 # LLM provider id, see the list below in the Providers section
 provider: Anthropic
 # Output cap passed to the provider
-maxOutputToken: 6000
+maxOutputToken: 32768
 # Reasoning-effort hint passed to the provider
 reasoningMode: medium
 # Forward reasoningMode as reasoning_effort for OpenAIAPI and ASICloud
@@ -37,9 +37,11 @@ maxFeedback: 50000
 maxRecallItems: 20
 # Lines returned by `episodes`
 maxEpisodeRecallLines: 20
-# Character limit applied separately to the tail of memory/history.metta and to
-# older tool turns in request messages. The latest turn uses maxFeedback per result.
-maxHistory: 30000
+# Character limit for the tail of memory/history.metta loaded into HISTORY.
+maxHistory: 50000
+# Character budget for older tool turns retained in request messages.
+# The latest turn uses maxFeedback per result.
+maxToolHistory: 120000
 # ChromaDB persistence directory used for long-term memory portability.
 chromaDbPath: "./chroma_db"
 # `Local` (Python-side model) or the id of a provider serving OpenAI-compatible embeddings: `OpenAI`, `ASICloud`

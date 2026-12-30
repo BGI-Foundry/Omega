@@ -3,7 +3,7 @@ Mock test: a marker pushed out of the trailing maxHistory bytes is still
 recoverable via the episodes skill (timestamp-based history scan).
 
 Turn 1: agent sends a BEACON marker; we capture the timestamp.
-Turn 2: agent writes ~35K bytes of padding to evict the BEACON from
+Turn 2: agent writes ~55K bytes of padding to evict the BEACON from
         the trailing HISTORY window.
 Turn 3: agent invokes (episodes "<seed_ts>"); we verify the call
         happened with the captured timestamp.
@@ -23,8 +23,8 @@ from helpers import (
     send_prompt, wait_for_skill_call,
 )
 
-MAX_HISTORY_BYTES = 30000
-PADDING_BYTES = 35000
+MAX_HISTORY_BYTES = 50000
+PADDING_BYTES = 55000
 
 
 def history_tail(n):

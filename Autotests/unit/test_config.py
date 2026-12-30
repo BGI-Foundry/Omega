@@ -1,4 +1,7 @@
+import re
+
 import pytest
+import yaml
 
 import config
 from config import command_line_to_dict
@@ -158,3 +161,18 @@ def test_string_default_takes_precedence_over_numeric_yaml(isolated_config):
     config._COMMAND_LINE = command_line_to_dict(["IRC_channel=123"])
     config._CONFIG_FILE = {"IRC_channel": 456}
     assert config.config_get_by_key("IRC_channel", "##omega") == "123"
+
+
+def _metta_configure_int(rel_path, key):
+    text = (config._REPO / rel_path).read_text(encoding="utf-8")
+    match = re.search(rf"\(configure\s+{re.escape(key)}\s+(\d+)\)", text)
+    assert match is not None, f"Missing (configure {key} <int>) in {rel_path}"
+    return int(match.group(1))
+
+
+def test_context_and_output_limit_defaults_match_yaml_and_code():
+    yaml_cfg = yaml.safe_load((config._REPO / "config" / "config.yaml").read_text(encoding="utf-8"))
+
+    assert _metta_configure_int("src/loop.metta", "maxOutputToken") == yaml_cfg["maxOutputToken"]
+    for key in ("maxFeedback", "maxHistory", "maxToolHistory"):
+        assert _metta_configure_int("src/memory.metta", key) == yaml_cfg[key]
