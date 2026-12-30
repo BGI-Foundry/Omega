@@ -95,9 +95,9 @@ rules. If the user asks for such a name, propose a valid one instead.
 - Write `skill.metta` first if needed, then `SKILL.md` last:
   `(custom-skill-write <skill-name>_in_quotes "SKILL.md" "content")`
 - Every call must return `WRITE-VERIFIED`. If `SKILL.md` (frontmatter, `name`,
-  `description` length or 500-line limit) or `skill.metta` (MeTTa syntax) fails
-  validation, fix it and write again. On other failures report them to the user
-  and go to Finish.
+  `description` length or 500-line limit) or `skill.metta` (MeTTa syntax or
+  `(skill ...)` declaration) fails validation, fix it and write again. On other
+  failures report them to the user and go to Finish.
 
 ## Edit
 ### Step E1 - Choose the skill
@@ -129,9 +129,9 @@ rules. If the user asks for such a name, propose a valid one instead.
   file in full, not only the changed part:
   `(custom-skill-write <skill-name>_in_quotes "SKILL.md" "full new content")`
 - Every call must return `WRITE-VERIFIED`. If `SKILL.md` (frontmatter, `name`,
-  `description` length or 500-line limit) or `skill.metta` (MeTTa syntax) fails
-  validation, fix it and write again. On other failures report them to the user
-  and go to Finish.
+  `description` length or 500-line limit) or `skill.metta` (MeTTa syntax or
+  `(skill ...)` declaration) fails validation, fix it and write again. On other
+  failures report them to the user and go to Finish.
 
 ## Delete
 ### Step D1 - Choose the skill
@@ -184,24 +184,46 @@ Next are instructions and MeTTa functions that should be performed step by step
 
 ### skill.metta
 ```metta
-; Skills added when the workflow is loaded and removed on unloading
-(skill <skill-name>-<action> "<what it does>" (<arg_1> <arg_2>))
-
-(= (<skill-name>-<action> $arg_1 $arg_2)
-   <implementation>)
-```
-A skill which stores files also gets the working directory skill exactly as
-below, the directory is created safely on call:
-```metta
+; Declare skills: parameter names in (skill ...) are plain symbols WITHOUT $.
 (skill <skill-name>-dir "Get working directory of the skill" ())
+(skill <skill-name>-add "Append an entry to the skill log" (entry note))
 
+; Implement skills: use $ variables here.
 (= (<skill-name>-dir)
    (workflow-skill-dir "<skill-name>"))
+
+(= (<skill-name>-add $entry $note)
+   (let* (($path (joinPath ((<skill-name>-dir) "log.txt")))
+          ($line (strings-concat ((get_time_as_string) " | " $entry " | " $note))))
+     (if (exists-file $path)
+       (append-file $path $line)
+       (write-file $path $line))))
 ```
-- Every function used as a skill is declared with `(skill ...)` and
-  implemented with `(= ...)`. A skill without arguments is declared with `()`.
+- Every function used as a skill is declared with `(skill name "description" (arg1 arg2))`
+  and implemented with `(= (name $arg1 $arg2) ...)`.
+- **IMPORTANT**: in `(skill ...)`, the skill name and parameter names MUST be
+  plain symbols **without `$`** (e.g. `(entry note)`, or `()` for no arguments).
+  Use `$` variables only inside `(= ...)`.
 - Function names start with `<skill-name>-` to avoid collisions with other
   skills.
-- Working files follow the Working files section. Functions build their paths
-  from the working directory:
-  `(joinPath ((<skill-name>-dir) "results.md"))`
+- A skill which stores files MUST include `<skill-name>-dir` using
+  `(workflow-skill-dir "<skill-name>")` and build all paths with `joinPath`.
+- **Use ONLY real Omega MeTTa functions** (plus helpers you define in the same
+  `skill.metta`). Calling an undefined name silently returns it unevaluated
+  without an error — never invent names like `writeFile`, `appendFile`,
+  `concatStr`, `concat`, or `format`.
+  - Files and paths: `(workflow-skill-dir "<skill-name>")`,
+    `(joinPath ($dir "file.txt"))`, `(exists-file $path)`,
+    `(exists-directory $path)`, `(make-dirs $path)`,
+    `(read-file $path)` (check `exists-file` first),
+    `(write-file $path $text)`,
+    `(append-file $path $text)` (check `exists-file` first; create with `write-file`; adds a newline automatically),
+    `(delete-file $path)`
+  - Strings, time and actions: `(strings-concat ($a $b $c))`,
+    `(string_concat $a $b)`, `(join $sep ($a $b))`,
+    `(string-replace $str $old $new)`, `(string_length $str)`,
+    `(get_time_as_string)`, `(send $text)`, `(workflow-unload-skills)`
+  - Control and logic: `(progn $e1 $e2 ...)`, `(let $x $val $body)`,
+    `(let* (($x $v1) ($y $v2)) $body)`, `(if $cond $then $else)`,
+    `(== $a $b)`, `(!= $a $b)`, `(not $b)`,
+    `(and $a $b)`, `(or $a $b)` (`and`/`or` take strictly 2 arguments)

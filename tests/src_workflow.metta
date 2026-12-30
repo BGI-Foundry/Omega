@@ -444,6 +444,12 @@
 !(test (contains-text (custom-skill-write "broken-skill" "skill.metta" "(skill broken-run \"Run\" ()") "WRITE-FAILED") True)
 !(test (contains-text (custom-skill-write "broken-skill" skill.metta "(skill broken-run \"Run\" ()") "WRITE-FAILED") True)
 !(test (contains-text (custom-skill-write "broken-skill" "skill.metta" "(skill broken-run \"Run\" ()))") "WRITE-FAILED") True)
+!(let $res (custom-skill-write "broken-skill" "skill.metta" "(skill broken-add \"Add entry\" ($amount $note))\n(= (broken-add $amount $note) $amount)\n")
+   (progn
+     (test (contains-text $res "WRITE-FAILED") True)
+     (test (contains-text $res "without $") True)))
+!(test (contains-text (custom-skill-write "broken-skill" "skill.metta" "(skill $bad \"Bad name\" ())") "WRITE-FAILED") True)
+!(test (contains-text (custom-skill-write "broken-skill" "skill.metta" "(skill broken-desc not-a-string ())") "WRITE-FAILED") True)
 !(test (exists-directory (joinPath ((pluginWorkflowCustomSkillsDir) "broken-skill"))) False)
 
 ;; Create a custom skill without skill.metta and verify loading succeeds (optional skill.metta).
@@ -457,10 +463,11 @@
          (= (cons (cons Error (cons $_ $_)) ()) $res))
        True)
 
-;; Create a custom skill with skill.metta using universal (workflow-skill-dir ...).
+;; Create a custom skill with skill.metta using universal (workflow-skill-dir ...)
+;; and a function using $ variables inside its implementation (matching SKILL.md template).
 !(test (contains-text
          (custom-skill-write "note-keeper" "skill.metta"
-           "(skill note-keeper-dir \"Get working directory of the skill\" ())\n(= (note-keeper-dir) (workflow-skill-dir \"note-keeper\"))\n")
+           "(skill note-keeper-dir \"Get working directory of the skill\" ())\n(skill note-keeper-add \"Append a note\" (entry note))\n(= (note-keeper-dir) (workflow-skill-dir \"note-keeper\"))\n(= (note-keeper-add $entry $note)\n   (let* (($path (joinPath ((note-keeper-dir) \"log.txt\")))\n          ($line (strings-concat ($entry \" | \" $note))))\n     (if (exists-file $path)\n       (append-file $path $line)\n       (write-file $path $line))))\n")
          "WRITE-VERIFIED")
        True)
 !(test (contains-text
@@ -477,7 +484,7 @@
 !(test (contains-text (active-workflow-text) "Plain body") True)
 !(collapse (workflow-unload-skills))
 
-;; Load the skill with skill.metta and verify its working directory is created beneath pluginWorkflowMemoryDir.
+;; Load the skill with skill.metta, verify its working directory and custom function work.
 !(collapse (workflow-load-skills note-keeper))
 !(let $dirs (collapse (note-keeper-dir))
    (if (== $dirs ())
@@ -485,7 +492,10 @@
      (let $dir (car-atom $dirs)
        (progn
          (test (exists-directory $dir) True)
-         (test (contains-text $dir "note-keeper") True)))))
+         (test (contains-text $dir "note-keeper") True)
+         (test (contains-text (note-keeper-add 250 "morning") "WRITE-VERIFIED") True)
+         (test (contains-text (note-keeper-add 300 "noon") "APPEND-VERIFIED") True)
+         (test (read-file (joinPath ($dir "log.txt"))) "250 | morning\n300 | noon\n")))))
 !(collapse (workflow-unload-skills))
 
 ;; Delete created custom skills through custom-skill-management.
@@ -528,5 +538,33 @@
        True)
 !(test (get-state &workflow_active_name) "")
 !(test (collapse (active-workflow-text)) ())
+
+;; A manually placed skill.metta with $ variables in (skill ...) fails cleanly
+;; on load and does not poison subsequent loads of other skills with skill.metta.
+!(make-dirs (joinPath ((pluginWorkflowCustomSkillsDir) "bad-decl")))
+!(py-call (fileio.write_file
+   (joinPath ((pluginWorkflowCustomSkillsDir) "bad-decl" "SKILL.md"))
+   "---\nname: bad-decl\ndescription: Skill with $ in skill declaration\n---\nBad decl body\n"))
+!(py-call (fileio.write_file
+   (joinPath ((pluginWorkflowCustomSkillsDir) "bad-decl" "skill.metta"))
+   "(skill bad-decl-ok \"Valid first skill\" ())\n(skill bad-decl-add \"Add entry\" ($amount $note))\n(= (bad-decl-ok) \"ok\")\n(= (bad-decl-add $amount $note) $amount)\n"))
+!(workflow-refresh-list)
+!(test (let $res (collapse (workflow-load-skills bad-decl))
+         (if (= (cons (cons Error (cons $_ ($msg))) ()) $res)
+           (and (contains-text $msg "failed to import skill.metta")
+                (contains-text $msg "without $"))
+           False))
+       True)
+!(test (get-state &workflow_active_name) "")
+!(test (collapse (active-workflow-text)) ())
+!(test (collapse (match &self (dynamic-skill bad-decl-ok $_) bad-decl-ok)) ())
+!(test (collapse (match &workflow_skills $atom $atom)) ())
+;; Even if a poisoned atom somehow lingered in &workflow_skills, loading another
+;; workflow with skill.metta clears it and succeeds.
+!(add-atom &workflow_skills (skill poisoned-skill "Poisoned" ($x)))
+!(collapse (workflow-load-skills custom-skill-management))
+!(test (get-state &workflow_active_name) custom-skill-management)
+!(test (contains-text (active-workflow-text) "Custom Skill Management (Omega)") True)
+!(collapse (workflow-unload-skills))
 
 !(py-call (.cleanup (get-state &test-workspace)))

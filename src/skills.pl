@@ -57,8 +57,9 @@ read_metta_tool_expression(Text, Code) :-
     ; true
     ).
 
-% Validate MeTTa file syntax using PeTTa's own reader/parser without registering
-% predicates or executing !(...) expressions. Returns "" when valid, or the error text.
+% Validate MeTTa file syntax and top-level (skill ...) declarations using PeTTa's
+% own reader/parser without registering predicates or executing !(...) expressions.
+% Returns "" when valid, or the error text.
 validate_metta_syntax(Text, ErrorMsg) :-
     catch(
         (
@@ -77,8 +78,23 @@ validate_metta_syntax(Text, ErrorMsg) :-
     ),
     !.
 
-check_metta_form(form(S)) :- sread(S, _).
+check_metta_form(form(S)) :-
+    sread(S, Term),
+    check_skill_declaration(Term).
 check_metta_form(runnable(S)) :- sread(S, _).
+
+check_skill_declaration(Term) :-
+    nonvar(Term),
+    Term = [Head | Rest],
+    Head == skill, !,
+    ( Rest = [Name, Desc, Args],
+      atom(Name),
+      string(Desc),
+      is_list(Args),
+      maplist(atom, Args) -> true
+    ; throw(error(syntax_error('invalid (skill name "description" (arg1 arg2)) declaration: name and parameter names must be plain symbols without $'), none))
+    ).
+check_skill_declaration(_).
 
 first_char(Str, C) :- sub_string(Str, 0, 1, _, C).
 
