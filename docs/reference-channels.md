@@ -51,6 +51,7 @@ Mattermost adapter using a bot token.
 
 - `start_mattermost(url, channel_id)` — connect to a Mattermost instance.
 - Requires `MM_BOT_TOKEN` environment variable.
+- Outbound messages longer than 16383 characters are split into several posts and sent in order, because the server rejects a post above its size limit.
 
 ## `channels/telegram.py`
 

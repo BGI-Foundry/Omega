@@ -24,6 +24,11 @@ _authenticated_user_id = None
 _use_proxy = True
 _outbox = PendingMessages()
 
+# A post above the server's limit is rejected with HTTP 400. Fresh installations
+# accept more; 16383 characters (Mattermost's PostMessageMaxRunesV2) also fits
+# servers that still have the previous column size.
+_MAX_POST_CHARS = 16383
+
 # ---- Mattermost config (dummy token ok) ----
 MM_URL = "https://chat.singularitynet.io"
 CHANNEL_ID = "8fjrmabjx7gupy7e5kjznpt5qh" #NOT AN ID JUST NAME: "omega"x
@@ -221,7 +226,9 @@ def send_message(text):
     text = str(text).replace("\\n", "\n").replace("\r", "")
     if not text:
         return
-    _outbox.put(text)
+    _outbox.extend(
+        text[i:i + _MAX_POST_CHARS] for i in range(0, len(text), _MAX_POST_CHARS)
+    )
     _flush_outbox()
 
 class MattermostChannel(channels.CommChannel):
