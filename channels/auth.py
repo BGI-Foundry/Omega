@@ -1,6 +1,7 @@
 import hmac
 import json
 import os
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -19,6 +20,8 @@ _CHANNEL_AUTH_GROUP_FILE = "authenticated-group.json"
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _MEMORY_DIRECTORY = str(_REPO_ROOT / "memory")
 _user_ID_processed = False
+_owner_cache: dict[str, str | None] = {}
+_owner_cache_lock = threading.Lock()
 
 
 def get_proxy_url():
@@ -101,9 +104,6 @@ def _channel_auth_user_path():
 def store_channel_authenticated_user_id(channel_identifier, user_id, token=None):
     # For any single run of Omega, allow only a single save of a user-id or verification    
     global _user_ID_processed
-    if not get_proxy_url() and _user_ID_processed:
-        logger.warning(f"[{channel_identifier}] Warning: a user already was validated, ignoring")
-        return False
     channel_identifier = str(channel_identifier or "").strip()
     if not channel_identifier:
         raise ValueError("channel_identifier is required")
@@ -112,14 +112,18 @@ def store_channel_authenticated_user_id(channel_identifier, user_id, token=None)
         raise ValueError("user_id is required")
 
     if get_proxy_url():
-        try:
-            result = _gateway_request("bind", channel_identifier, token, user_id=user_id)
-        except (ValueError, OSError) as exc:
-            if channel_identifier == "TELEGRAM" and isinstance(exc, OSError):
-                raise  # Retry the pending Telegram update before advancing its offset.
-            logger.warning(f"Gateway owner binding failed ({type(exc).__name__})")
+        with _owner_cache_lock:
+            try:
+                result = _gateway_request("bind", channel_identifier, token, user_id=user_id)
+            except (ValueError, OSError) as exc:
+                if channel_identifier == "TELEGRAM" and isinstance(exc, OSError):
+                    raise  # Retry the pending Telegram update before advancing its offset.
+                logger.warning(f"Gateway owner binding failed ({type(exc).__name__})")
+                return False
+            if result["result"] == "auth_bound":
+                _owner_cache[channel_identifier] = user_id
+                return True
             return False
-        return result["result"] == "auth_bound"
 
     payload = {
         "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -127,14 +131,19 @@ def store_channel_authenticated_user_id(channel_identifier, user_id, token=None)
         "user_id": user_id,
     }
     path = _channel_auth_user_path()
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    try:
-        with open(path, "a", encoding="utf-8") as f:
-            json.dump(payload, f, separators=(",", ":"))
-            f.write("\n")
-    except OSError as e:
-        raise RuntimeError("Failed to write channel authenticated user record") from e
-    _user_ID_processed = True
+    with _owner_cache_lock:
+        if _user_ID_processed:
+            logger.warning(f"[{channel_identifier}] Warning: a user already was validated, ignoring")
+            return False
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        try:
+            with open(path, "a", encoding="utf-8") as f:
+                json.dump(payload, f, separators=(",", ":"))
+                f.write("\n")
+        except OSError as e:
+            raise RuntimeError("Failed to write channel authenticated user record") from e
+        _user_ID_processed = True
+        _owner_cache[channel_identifier] = user_id
     return True
 
 
@@ -182,26 +191,35 @@ def get_channel_authenticated_user_id(channel_identifier):
     channel_identifier = str(channel_identifier or "").strip()
     if not channel_identifier:
         return None
-    if get_proxy_url():
-        return _gateway_request("state", channel_identifier)["owner_id"]
-    try:
-        path = _channel_auth_user_path()
-        with open(path, "r", encoding="utf-8") as f:
-            for line in f:
-                try:
-                    record = json.loads(line)
-                    saved_channel_identifier = str(record.get("channel_identifier", "")).strip()
-                    saved_user_id = str(record.get("user_id", "")).strip()
-                except (AttributeError, json.JSONDecodeError) as e:
-                    logger.warning(f"Skipping malformed channel authenticated user record: {e}")
-                    continue
-                if saved_channel_identifier == channel_identifier and saved_user_id:
-                    return saved_user_id
-    except FileNotFoundError:
-        return None
-    except Exception as e:
-        raise RuntimeError("Failed to read channel authenticated user records") from e
-    return None
+    with _owner_cache_lock:
+        if channel_identifier in _owner_cache:
+            return _owner_cache[channel_identifier]
+        try:
+            if get_proxy_url():
+                owner_id = _gateway_request("state", channel_identifier)["owner_id"]
+            else:
+                owner_id = None
+                path = _channel_auth_user_path()
+                with open(path, "r", encoding="utf-8") as f:
+                    for line in f:
+                        try:
+                            record = json.loads(line)
+                            saved_channel_identifier = str(record.get("channel_identifier", "")).strip()
+                            saved_user_id = str(record.get("user_id", "")).strip()
+                        except (AttributeError, json.JSONDecodeError) as e:
+                            logger.warning(f"Skipping malformed channel authenticated user record: {e}")
+                            continue
+                        if saved_channel_identifier == channel_identifier and saved_user_id:
+                            owner_id = saved_user_id
+                            break
+        except FileNotFoundError:
+            owner_id = None
+        except urllib.error.HTTPError:
+            raise
+        except Exception as e:
+            raise RuntimeError("Failed to read channel authenticated user records") from e
+        _owner_cache[channel_identifier] = owner_id
+        return owner_id
 
 
 # ---------------------------------------------------------------------------
@@ -234,8 +252,9 @@ def load_channel_auth_state(channel_identifier):
         raise ValueError("channel_identifier is required")
 
     if get_proxy_url():
+        owner_id = get_channel_authenticated_user_id(channel_identifier)
         state = _gateway_request("state", channel_identifier)
-        return state["owner_id"], set(state["groups"])
+        return owner_id, set(state["groups"])
 
     def read_records(path, label):
         try:
