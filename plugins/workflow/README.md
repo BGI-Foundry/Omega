@@ -3,8 +3,8 @@
 Workflow loading plugin allows loading skills written in the [Agent Skills
 format](https://agentskills.io/specification). A skill is a directory with a
 `SKILL.md` file, and this plugin refers to a skill as a workflow. Each workflow
-consists of a `SKILL.md` file and a `skill.metta` file which contains the
-implementation of the related tools in MeTTa language.
+consists of a `SKILL.md` file and, if it has its own tools, a `skill.metta` file
+which contains their implementation in MeTTa language.
 
 [Research workflow](./core-skills/research-workflow) is a ready-to-use example
 of the workflow. One can try it starting the agent and asking it doing a
@@ -70,7 +70,7 @@ file. That file is no longer read: move its text into the `description` field.
 A workflow that still has `description.txt` and no valid description is
 skipped with an error that says so.
 
-`skill.metta` (required, may be empty) contains the list of tools which the
+`skill.metta` (optional) contains the list of tools which the
 workflow adds while it is active and additional MeTTa functions which are
 mentioned in `SKILL.md` file.
 
@@ -78,8 +78,11 @@ Tool descriptions are added as high-level expressions. Each such expression
 adds one tool to the Omega. First atom of the expression is `skill` symbol
 and other atoms are parameters of the `add-skill` function, which the plugin
 calls to add the tool when the workflow is loaded. See
-[`skills.metta`](/src/skills.metta) for details. Tool implementations are
-added as MeTTa functions.
+[`skills.metta`](/src/skills.metta) for details. The tool name and the parameter
+names are plain symbols without `$`, otherwise the workflow is not loaded. Tool
+implementations are added as MeTTa functions. A workflow without this file is
+loaded with its instructions only. When MeTTa cannot import the file,
+`workflow-load-skills` returns an error and the workflow is not loaded.
 
 For example:
 ```metta
@@ -92,7 +95,8 @@ For example:
 ## Using workflow
 
 The plugin adds three tools of its own. `workflow-load-skills` loads the
-workflow with the given name and adds the tools from its `skill.metta`.
+workflow with the given name and adds the tools from its `skill.metta`, if it
+has one.
 `workflow-unload-skills` takes no arguments and removes the active
 skills together with all tools added from `skill.metta` files.
 `workflow-refresh-list` is described below. While a workflow is active,
@@ -121,6 +125,11 @@ New workflows put into `pluginWorkflowCustomSkillsDir` while the agent is
 running become available after the agent calls the `workflow-refresh-list`
 tool. Ask the agent to refresh the list of workflows, or just ask it to load
 the new workflow by name.
+
+The core skill
+[custom-skill-management](./core-skills/custom-skill-management) creates, edits
+and deletes custom skills on the user's request in chat, see
+[tutorial 06](/docs/tutorial-06-writing-a-custom-skill.md).
 
 ## Workflow parameters
 
