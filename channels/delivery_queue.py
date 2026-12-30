@@ -2,7 +2,7 @@
 
 from collections import deque
 import threading
-from typing import Callable, Iterable
+from typing import Any, Callable, Iterable
 
 
 class PartialDeliveryError(Exception):
@@ -12,8 +12,12 @@ class PartialDeliveryError(Exception):
         self.remaining = remaining
 
 
+class PermanentDeliveryError(Exception):
+    """Raised by a delivery callback when retrying cannot succeed."""
+
+
 class PendingMessages:
-    """Retain accepted messages until their delivery callback succeeds."""
+    """Retain accepted messages until they are delivered or found undeliverable."""
 
     def __init__(self):
         self._items = deque()
@@ -32,8 +36,13 @@ class PendingMessages:
         self,
         deliver: Callable[[str], None],
         ready: Callable[[], bool] | None = None,
+        on_discard: Callable[[Any, PermanentDeliveryError], None] | None = None,
     ) -> None:
-        """Deliver queued messages in order, retaining the head on failure."""
+        """Deliver queued messages in order, retaining the head on failure.
+
+        A message whose delivery raises PermanentDeliveryError is dropped and
+        passed to on_discard instead.
+        """
         if not self._flush_lock.acquire(blocking=False):
             return
 
@@ -51,6 +60,13 @@ class PendingMessages:
                         if self._items:
                             self._items[0] = exc.remaining
                     raise
+                except PermanentDeliveryError as exc:
+                    with self._items_lock:
+                        if self._items:
+                            self._items.popleft()
+                    if on_discard is not None:
+                        on_discard(message, exc)
+                    continue
 
                 with self._items_lock:
                     if self._items:

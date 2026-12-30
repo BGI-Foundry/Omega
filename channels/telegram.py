@@ -3,12 +3,13 @@ import os
 import re
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections import deque
 import auth
 from src.logger import get_logger
-from delivery_queue import PendingMessages
+from delivery_queue import PendingMessages, PermanentDeliveryError
 import channels
 from config import config_get_by_key
 
@@ -41,6 +42,8 @@ _ROUTED_MESSAGE_RE = re.compile(
     re.DOTALL,
 )
 _TARGET_ONLY_MESSAGE_RE = re.compile(r"^\s*\[(-?\d+)\]\s*(.*)$", re.DOTALL)
+# sendMessage statuses that fail the same way on every retry.
+_UNDELIVERABLE_HTTP_STATUSES = frozenset({400, 403})
 
 
 def _enqueue_message(msg, chat_id, reply_to_id=None):
@@ -77,17 +80,40 @@ def _deliver_outbound(item):
             },
             separators=(",", ":"),
         )
-    _api_call(
-        "sendMessage",
-        params,
-        timeout=15,
-        use_post=True,
+    try:
+        _api_call(
+            "sendMessage",
+            params,
+            timeout=15,
+            use_post=True,
+        )
+    except urllib.error.HTTPError as exc:
+        if exc.code in _UNDELIVERABLE_HTTP_STATUSES:
+            raise PermanentDeliveryError(_http_error_description(exc)) from exc
+        raise
+
+
+def _http_error_description(exc: urllib.error.HTTPError) -> str:
+    """Return the Bot API error description, which is only in the body."""
+    try:
+        body = exc.read().decode("utf-8", errors="ignore")
+        description = json.loads(body)["description"]
+    except Exception:
+        description = exc.reason
+    return f"{exc.code} {description}"
+
+
+def _log_undeliverable(item, exc: PermanentDeliveryError) -> None:
+    target_chat, _reply_to_id, chunk = item
+    logger.warning(
+        f"Telegram cannot deliver to chat {target_chat}; dropped queued message "
+        f"({len(chunk)} chars): {exc}"
     )
 
 
 def _flush_outbox():
     try:
-        _outbox.flush(_deliver_outbound, _ready_to_send)
+        _outbox.flush(_deliver_outbound, _ready_to_send, _log_undeliverable)
     except Exception as exc:
         logger.warning(f"Telegram send failed; retaining queued message: {exc}")
 
