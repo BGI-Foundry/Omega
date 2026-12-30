@@ -466,4 +466,4 @@ Loading a workflow again must not repeat its tools in the request to the LLM. An
 The workflow plugin lists the available workflows in the prompt with the `description` from the frontmatter of each `SKILL.md`, so the agent knows which workflow to load.
 
 - Mock answers: `send` for one ordinary turn.
-- Checks: the `REQUEST:` line that carries the turn holds an `<available_skills>` list with an entry for `test-workflow` and one for `research-workflow`, each starting with its frontmatter description.
+- Checks: the `REQUEST:` line that carries the turn holds an `<available_skills>` list with entries for `custom-skill-management`, `test-workflow`, and `research-workflow`, each starting with its frontmatter description.
