@@ -19,7 +19,7 @@ This page is the conceptual introduction: what Omega is, why the hybrid architec
   - ONA (OpenNARS for Applications) is a planned third engine but is **not installed by default** — see [reference-lib-ona.md](./reference-lib-ona.md) for the current experimental status.
 - Maintains a **three-tier memory** architecture (working, long-term, AtomSpace — described below).
 - Exposes an extensible **set of tools** covering memory, shell and file I/O, communication channels, web search, remote agents, and formal reasoning.
-- Loads **skills** (step-by-step instructions for a task, in the [Agent Skills](https://agentskills.io/specification) format) through the workflow plugin. A loaded skill adds its instructions to the prompt and its own tools to the request, as the bundled research workflow does (see [Skills](#skills)).
+- Loads **skills** (step-by-step instructions for a task, in the [Agent Skills](https://agentskills.io/specification) format) through the workflow plugin. A loaded skill adds its instructions to the prompt and its own tools, if it has any, to the request, as the bundled research workflow does (see [Skills](#skills)).
 
 ---
 
@@ -296,7 +296,7 @@ A tool call is the LLM's request to run a tool. The request requires the model t
 
 ### Skills
 
-A skill is a directory with a `SKILL.md` file in the [Agent Skills](https://agentskills.io/specification) format. The file holds Markdown instructions that tell the agent how to carry out a task step by step, and the directory can also hold a `skill.metta` file with the tools the skill needs. The workflow plugin lists the skills in the prompt with the `description` from the frontmatter of their `SKILL.md`, loads them, and refers to a loaded skill as the active workflow. A skill with no valid frontmatter `description`, or one that is too big for the prompt, is neither listed nor loaded. While a skill is loaded, its instructions are part of the prompt and its tools are added to the request. See [plugins/workflow/README.md](../plugins/workflow/README.md).
+A skill is a directory with a `SKILL.md` file in the [Agent Skills](https://agentskills.io/specification) format. The file holds Markdown instructions that tell the agent how to carry out a task step by step, and the directory may also hold a `skill.metta` file with the tools of the skill. The agent can create such a skill on request with the `custom-skill-management` skill. The workflow plugin lists the skills in the prompt with the `description` from the frontmatter of their `SKILL.md`, loads them, and refers to a loaded skill as the active workflow. A skill with no valid frontmatter `description`, or one that is too big for the prompt, is neither listed nor loaded. While a skill is loaded, its instructions are part of the prompt and its tools, if it has any, are added to the request. See [plugins/workflow/README.md](../plugins/workflow/README.md).
 
 The word `skill` means a tool in some identifiers from the code: `add-skill`, `remove-skill`, `dynamic-skill`, `getSkills`, `getSkillRules`, `src/skills.metta`, `src/skills.pl`, `skill.metta` with its `(skill ...)` entries, `&workflow_skills`, the `SKILLS:` label in the prompt, and the log lines `Add skill:`. The documentation quotes these names as they are.
 
