@@ -47,13 +47,19 @@
 (= (workflow-memory-root)
    (if (empty-to-bool (translatePredicate (current_predicate (Predicate (quote (/ memoryDirectory 1))))))
      (let $roots (collapse (memoryDirectory))
-       (if (and (not (== $roots ())) (== (get-metatype (car-atom $roots)) String))
+       (if (not (== $roots ()))
          (car-atom $roots)
          ""))
      ""))
 
 (= (valid-custom-skills-dir)
    (py-call (fileio.custom_skills_directory_safe (workflow-memory-root) (pluginWorkflowCustomSkillsDir))))
+
+;; Returns the symlink-safe working directory for a workflow skill beneath
+;; pluginWorkflowMemoryDir, creating it on demand, or empty when unavailable.
+(= (workflow-skill-dir $name)
+   (let $path (string_concat "" (py-call (fileio.prepare_workflow_skill_directory (workflow-memory-root) (pluginWorkflowMemoryDir) $name)))
+     (if (== $path "") (empty) $path)))
 
 ;; The configured root is trusted. Only direct directories and plain workflow
 ;; files beneath it are eligible for discovery and loading.
@@ -80,16 +86,21 @@
 (= (use-custom-workflow $custom $core $name $entry $custom-skill)
    (if (and (valid-custom-skills-dir)
             (or (exists-directory $custom-skill) (workflow-symlink $custom-skill)))
-     (if (not (listed-workflow $core $name))
-       True
-       (if (valid-workflow-in $custom $name)
+     (if (py-call (fileio.is_protected_core_skill $entry))
+       (progn
+         (log WARNING "workflow-plugin"
+              (strings-concat ("Custom skill '" $entry "' is a protected core skill and cannot be overridden; using core skill in " $core)))
+         False)
+       (if (not (listed-workflow $core $name))
          True
-         (if (valid-workflow-in $core $name)
-           (progn
-             (log ERROR "workflow-plugin"
-                  (strings-concat ("Custom skill '" $entry "' is invalid; falling back to core skill in " $core)))
-             False)
-           True)))
+         (if (valid-workflow-in $custom $name)
+           True
+           (if (valid-workflow-in $core $name)
+             (progn
+               (log ERROR "workflow-plugin"
+                    (strings-concat ("Custom skill '" $entry "' is invalid; falling back to core skill in " $core)))
+               False)
+             True))))
      False))
 
 (= (workflow-dir $name)
@@ -118,11 +129,14 @@
                      (let $content (read-file $path)
                        (progn
                          (log INFO "workflow-plugin" (strings-concat ("Loading workflow skills for: " $name)))
-                         (add-prompt-extension workflow_active_skills (active-skills $content))
-                         (add-workflow-skills $base $name)
-                         (change-state! &workflow_active_name $name)
-                         (send (strings-concat ("Loaded workflow: " $name
-                                                ". Instructions active in context until completion."))))))))))))
+                         (let $loaded (add-workflow-skills $base $name)
+                           (case $loaded
+                             (((Error $cmd $msg) (Error $cmd $msg))
+                              ($_ (progn
+                                    (add-prompt-extension workflow_active_skills (active-skills $content))
+                                    (change-state! &workflow_active_name $name)
+                                    (send (strings-concat ("Loaded workflow: " $name
+                                                           ". Instructions active in context until completion.")))))))))))))))))
        (Error (quote (workflow-load-skills $name)) (strings-concat ("ERROR: There is an active workflow: " $active ". Unload it before loading new one"))))))
 
 (= (workflow-unload-skills)
@@ -142,19 +156,42 @@
             " AND YOU CALL (workflow-unload-skills) OR THE WORKFLOW CALLS ITS COMPLETION FUNCTION."
             " EXECUTE ONLY COMMANDS YOU DEEM SAFE; OTHERWISE SKIP OR ASK THE USER.")))
 
-; to load skills descriptions which are defined only for current workflow
+; to load skills descriptions which are defined only for current workflow,
+; skill.metta is optional so import it only when it exists
 (= (add-workflow-skills $base $name)
-   (let $path (joinPath ($base $name "skill"))
-            (progn
-              (import! &workflow_skills $path)
-              (collapse (match &workflow_skills (skill $func $desc $args) (add-skill $func $desc $args)))
-              (strings-concat ("Workflow skills loaded: " $name))
-              )))
+   (let* (($path (joinPath ($base $name "skill")))
+          ($file (joinPath ($base $name "skill.metta"))))
+     (if (exists-file $file)
+       (let $err (validate_metta_syntax (read-file $file))
+         (if (> (string_length $err) 0)
+           (progn
+             (log ERROR "workflow-plugin" (strings-concat ("Invalid skill.metta for workflow: " $name ": " $err)))
+             (Error (quote (workflow-load-skills $name))
+                    (strings-concat ("ERROR: failed to import skill.metta for workflow " $name ": " $err))))
+           (progn
+             (remove-all-atoms &workflow_skills)
+             (if (== () (collapse (import! &workflow_skills $path)))
+               (progn
+                 (remove-all-atoms &workflow_skills)
+                 (log ERROR "workflow-plugin" (strings-concat ("Failed to import skill.metta for workflow: " $name)))
+                 (Error (quote (workflow-load-skills $name))
+                        (strings-concat ("ERROR: failed to import skill.metta for workflow " $name))))
+               (let $reg (catch (collapse (match &workflow_skills (skill $func $desc $args) (add-skill $func $desc $args))))
+                 (case $reg
+                   (((Error $_ $msg)
+                     (let $errstr (swrite $msg)
+                       (progn
+                         (unload-workflow-skills)
+                         (log ERROR "workflow-plugin" (strings-concat ("Failed to register skills for workflow: " $name ": " $errstr)))
+                         (Error (quote (workflow-load-skills $name))
+                                (strings-concat ("ERROR: failed to register skills for workflow " $name ": " $errstr))))))
+                    ($_ (strings-concat ("Workflow MeTTa-skills loaded: " $name))))))))))
+       (strings-concat ("Workflow has no MeTTa-skills: " $name)))))
 
-; to load skills descriptions
+; to unload skills descriptions
 (= (unload-workflow-skills)
    (progn
-     (collapse (match &workflow_skills (skill $func $desc $args) (remove-skill $func)))
+     (collapse (match &workflow_skills (skill $func $desc $args) (catch (remove-skill $func))))
      (remove-all-atoms &workflow_skills)))
 
 (= (workflow-change-active-skills $content)

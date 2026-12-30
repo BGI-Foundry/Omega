@@ -17,7 +17,7 @@ from helpers import (
     send_prompt, wait_for_skill_call,
 )
 
-MAX_HISTORY_BYTES = 30000
+MAX_HISTORY_BYTES = 50000
 
 
 def history_tail_bytes(n):

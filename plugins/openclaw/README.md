@@ -59,7 +59,7 @@ the Gateway's `.env` as `OPENCLAW_GATEWAY_TOKEN`.
 
 ```yaml
 openClawEnabled: enabled
-openClawURL: "http://172.17.0.1:18789"
+openClawURL: "http://127.0.0.1:18789"
 openClawAgent: "main"
 ```
 
@@ -96,21 +96,31 @@ same Gateway for that case to keep working.
 
 ### Choosing the Gateway URL
 
-| Omega runs | Gateway runs | Use |
-| --- | --- | --- |
-| in Docker | on the host | `http://172.17.0.1:18789` (the `docker0` bridge address) |
-| in Docker | in Docker, same user-defined network | `http://<gateway-container>:18789` |
-| on the host | on the host | `http://127.0.0.1:18789` |
-| anywhere | on another machine | `https://openclaw.example.com` or `http://10.0.0.5:18789` |
+Use the final HTTPS base URL, for example `https://openclaw.example.com`.
+Leave credentials, query parameters and fragments out of the URL.
+Both the direct client and the Docker proxy verify the gateway certificate.
+Nginx uses the container's system CA bundle. A failed TLS check stops the
+request. The plugin does not follow redirects.
 
-Anything but the loopback case needs the Gateway to listen beyond loopback -
-see `gateway.bind` in `openclaw.json`. Across a network, prefer `https://`.
+By default, HTTP is allowed only for `localhost` and loopback IP addresses
+such as `127.0.0.1` and `[::1]`. In Docker, loopback refers to the container.
+The host bridge, `host.docker.internal` and other containers require HTTPS
+by default. For a gateway outside loopback, also check `gateway.bind`.
 
-In the fallback (non-Docker) path, `ws://` and `wss://` URLs are also
-accepted and rewritten to `http://` / `https://`, so a value left over from
-the previous WebSocket transport keeps working. The Nginx `proxy_pass`
-target does not do this rewrite, so pass a plain `http://`/`https://` URL to
-`openclaw_url=` / `-g`.
+For a trusted test network that requires HTTP, set
+`OMEGA_OPENCLAW_ALLOW_INSECURE_HTTP=1` for that launch only. This exposes the
+bearer token and task in plaintext on that network. HTTPS verification stays
+enabled. With `docker run`, pass the setting via `-e`. The following example
+uses the launcher with a gateway on the Docker host.
+
+```bash
+# Set OMEGA_OPENCLAW_TOKEN in the environment first.
+OMEGA_OPENCLAW_ALLOW_INSECURE_HTTP=1 ./scripts/omega start -g http://host.docker.internal:18789
+```
+
+The direct client also accepts legacy `wss://` and `ws://` URLs as HTTPS and
+HTTP respectively. The same policy applies to these URLs and to a custom
+`GATEWAY_URL` proxy. Use HTTP or HTTPS for `openclaw_url=` and `-g`.
 
 ## Verify
 
@@ -186,6 +196,7 @@ the rest of the history window (`maxHistory`).
 | `HTTP 401: Unauthorized` | `OMEGA_OPENCLAW_TOKEN` is empty or does not match `OPENCLAW_GATEWAY_TOKEN` |
 | `HTTP 400: Unknown agent '<id>'` | `openClawAgent` does not exist in `agents.entries` |
 | `Cannot reach OpenClaw Gateway` | Wrong `openClawURL`, or the Gateway is bound to loopback only |
+| `HTTP 502` through Nginx | Check gateway connectivity and the proxy logs for certificate trust or hostname errors |
 | `missing scope ... (MISSING_SCOPE)` | The request went to the WebSocket surface instead of `/v1/responses` |
 | `HTTP 504` | The Gateway took longer than the proxy's `proxy_read_timeout` to answer |
 | `busy` and no delegation starts | `MAX_IN_FLIGHT` tasks are still running; they clear as the Gateway answers |

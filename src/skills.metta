@@ -122,7 +122,7 @@
 (= (get-io-policy)
    (py-call (policy.get_allowed_policy_paths (securityPolicyPath))))
 
-!(import_prolog_functions_from_file (joinPath ((projectRootDirectory) "src" "skills.pl")) (shell first_char gc read_file_tail read_metta_tool_expression format_history_sexpr))
+!(import_prolog_functions_from_file (joinPath ((projectRootDirectory) "src" "skills.pl")) (quote (shell first_char gc read_file_tail read_metta_tool_expression format_history_sexpr validate_metta_syntax)))
 
 (= (metta $str)
    (let $code (read_metta_tool_expression $str)

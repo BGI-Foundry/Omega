@@ -22,6 +22,7 @@ import os
 import requests
 
 from config import config_get_by_key
+from plugins.openclaw.transport import gateway_base_url
 from src.logger import get_logger
 
 
@@ -343,11 +344,18 @@ def _send(
                     "input": message,
                 },
                 headers=headers,
+                verify=True,
+                # A redirect could replay the task over an unvalidated transport.
+                allow_redirects=False,
                 timeout=SESSION_TIMEOUT,
             )
     except requests.RequestException as request_error:
         raise OpenClawError(
             f"Cannot reach OpenClaw Gateway: {request_error}"
+        )
+    if 300 <= response.status_code < 400:
+        raise OpenClawError(
+            f"OpenClaw Gateway returned HTTP {response.status_code}. Configure the final URL."
         )
     if not response.ok:
         raise _http_error(response)
@@ -378,8 +386,8 @@ def _request_target(openclaw_url: str):
     """
     gateway_url = config_get_by_key("GATEWAY_URL")
     if gateway_url:
-        logger.debug(f"Using the Nginx proxy at {gateway_url} for OpenClaw")
-        return f"{gateway_url.rstrip('/')}/openclaw{RESPONSES_PATH}", {}
+        logger.debug("Using the Nginx proxy for OpenClaw")
+        return _endpoint(gateway_url, proxy=True), {}
     token = _get_token()
     if not token:
         # Sending an empty Bearer would come back as a plain 401, which is
@@ -392,24 +400,23 @@ def _request_target(openclaw_url: str):
     return _endpoint(openclaw_url), {"Authorization": f"Bearer {token}"}
 
 
-def _endpoint(openclaw_url: str) -> str:
+def _endpoint(openclaw_url: str, *, proxy: bool = False) -> str:
     """Build the OpenResponses endpoint URL from the configured base URL.
 
-    `ws://` and `wss://` are accepted so that a base URL left over from the
-    previous WebSocket transport keeps working.
+    Direct calls also accept legacy WebSocket URLs at the same security level.
 
     Args:
         openclaw_url (str): The configured Gateway base URL.
+        proxy (bool): Route through the Omega proxy's OpenClaw location.
 
     Returns:
         str: Absolute URL of the OpenResponses endpoint.
     """
-    base = openclaw_url.strip().rstrip("/")
-    for ws_scheme, http_scheme in (("wss://", "https://"), ("ws://", "http://")):
-        if base.startswith(ws_scheme):
-            base = http_scheme + base[len(ws_scheme):]
-            break
-    return base + RESPONSES_PATH
+    try:
+        base = gateway_base_url(openclaw_url, legacy_ws=not proxy)
+    except ValueError as exc:
+        raise OpenClawError(str(exc)) from exc
+    return base + ("/openclaw" if proxy else "") + RESPONSES_PATH
 
 
 def _http_error(response: requests.Response) -> OpenClawError:

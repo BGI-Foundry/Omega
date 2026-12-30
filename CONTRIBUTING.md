@@ -88,7 +88,7 @@ docker exec -e PETTA_PATH=/PeTTa omega /PeTTa/repos/Omega/tests/mettatest.sh
 ```shell
 docker build -t omega:dev .
 export TEST_SERVER_IP=host.docker.internal
-./scripts/omega start -p Test -t test -d omega:dev -g http://host.docker.internal:18789
+OMEGA_OPENCLAW_ALLOW_INSECURE_HTTP=1 ./scripts/omega start -p Test -t test -d omega:dev -g http://host.docker.internal:18789
 cd Autotests
 pytest -s -v @run_mandatory
 ```

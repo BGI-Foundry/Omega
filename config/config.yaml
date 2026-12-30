@@ -11,7 +11,7 @@ sleepInterval: 1
 # LLM provider id, see the list below in the Providers section
 provider: Anthropic
 # Output cap passed to the provider
-maxOutputToken: 6000
+maxOutputToken: 32768
 # Reasoning-effort hint passed to the provider
 reasoningMode: medium
 # Forward reasoningMode as reasoning_effort for OpenAIAPI and ASICloud
@@ -37,8 +37,11 @@ maxFeedback: 50000
 maxRecallItems: 20
 # Lines returned by `episodes`
 maxEpisodeRecallLines: 20
-# Tail of `memory/history.metta` included in the prompt (chars)
-maxHistory: 30000
+# Character limit for the tail of memory/history.metta loaded into HISTORY.
+maxHistory: 50000
+# Character budget for older tool turns retained in request messages.
+# The latest turn uses maxFeedback per result.
+maxToolHistory: 120000
 # ChromaDB persistence directory used for long-term memory portability.
 chromaDbPath: "./chroma_db"
 # `Local` (Python-side model) or the id of a provider serving OpenAI-compatible embeddings: `OpenAI`, `ASICloud`
@@ -185,7 +188,7 @@ openClawEnabled: disabled
 # token are set at container start (openclaw_url=, OMEGA_OPENCLAW_TOKEN)
 # and injected by the local Nginx proxy, so the agent never sees the token.
 # See plugins/openclaw/README.md.
-openClawURL: "http://172.17.0.1:18789"
+openClawURL: "http://127.0.0.1:18789"
 openClawAgent: "main"
 
 # LLM Router Catalog. Specify "default" for the default router found in the plugins directory.
