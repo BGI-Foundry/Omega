@@ -186,7 +186,7 @@ openClawEnabled: disabled
 # token are set at container start (openclaw_url=, OMEGA_OPENCLAW_TOKEN)
 # and injected by the local Nginx proxy, so the agent never sees the token.
 # See plugins/openclaw/README.md.
-openClawURL: "http://172.17.0.1:18789"
+openClawURL: "http://127.0.0.1:18789"
 openClawAgent: "main"
 
 # LLM Router Catalog. Specify "default" for the default router found in the plugins directory.
