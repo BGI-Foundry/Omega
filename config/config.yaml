@@ -37,7 +37,8 @@ maxFeedback: 50000
 maxRecallItems: 20
 # Lines returned by `episodes`
 maxEpisodeRecallLines: 20
-# Tail of `memory/history.metta` included in the prompt (chars)
+# Character limit applied separately to the tail of memory/history.metta and to
+# older tool turns in request messages. The latest turn uses maxFeedback per result.
 maxHistory: 30000
 # ChromaDB persistence directory used for long-term memory portability.
 chromaDbPath: "./chroma_db"
