@@ -11,6 +11,7 @@ import os
 import sys
 import threading
 import types
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -218,10 +219,58 @@ def test_http_error_maps_other_codes_to_a_plain_error(oc):
 
 
 def test_endpoint_rewrites_websocket_schemes(oc):
-    assert oc._endpoint("http://gw:1/") == "http://gw:1" + oc.RESPONSES_PATH
+    assert oc._endpoint("http://localhost:1/") == "http://localhost:1" + oc.RESPONSES_PATH
     assert oc._endpoint("  https://gw  ") == "https://gw" + oc.RESPONSES_PATH
+    assert oc._endpoint("ws://127.0.0.1:1") == "http://127.0.0.1:1" + oc.RESPONSES_PATH
+    assert oc._endpoint("http://[::1]") == "http://[::1]" + oc.RESPONSES_PATH
+    assert oc._endpoint("WSS://gw/base/") == "https://gw/base" + oc.RESPONSES_PATH
+
+
+@pytest.mark.parametrize("base", [
+    "http://gw:18789", "WS://192.168.1.2", "http://localhost.example",
+    "http://127.0.0.1@example.org", "http://[::]", "http://localhost:invalid",
+    "ftp://localhost", "https:///missing-host",
+])
+def test_unsafe_urls_are_rejected_before_sending(oc, monkeypatch, base):
+    monkeypatch.delenv("OMEGA_OPENCLAW_ALLOW_INSECURE_HTTP", raising=False)
+    monkeypatch.setenv("OMEGA_OPENCLAW_TOKEN", "fixture")
+    session = MagicMock()
+    monkeypatch.setattr(oc.requests, "Session", session)
+    with pytest.raises(oc.OpenClawError):
+        oc._send("task", base, "main")
+    session.assert_not_called()
+
+
+def test_plaintext_requires_explicit_opt_in(oc, monkeypatch):
+    monkeypatch.setenv("OMEGA_OPENCLAW_ALLOW_INSECURE_HTTP", "0")
+    with pytest.raises(oc.OpenClawError, match="OMEGA_OPENCLAW_ALLOW_INSECURE_HTTP"):
+        oc._endpoint("ws://gw:1")
+    monkeypatch.setenv("OMEGA_OPENCLAW_ALLOW_INSECURE_HTTP", "1")
     assert oc._endpoint("ws://gw:1") == "http://gw:1" + oc.RESPONSES_PATH
-    assert oc._endpoint("wss://gw") == "https://gw" + oc.RESPONSES_PATH
+    assert oc._endpoint("http://gw:1") == "http://gw:1" + oc.RESPONSES_PATH
+    assert oc._endpoint("wss://gw:1") == "https://gw:1" + oc.RESPONSES_PATH
+
+
+def test_custom_proxy_cannot_bypass_transport_policy(oc, monkeypatch):
+    monkeypatch.delenv("OMEGA_OPENCLAW_ALLOW_INSECURE_HTTP", raising=False)
+    monkeypatch.setattr(oc, "config_get_by_key", lambda key: "http://remote-proxy")
+    with pytest.raises(oc.OpenClawError):
+        oc._request_target("https://gw")
+
+
+def test_post_keeps_tls_verification_and_refuses_redirects(oc, monkeypatch):
+    monkeypatch.setenv("OMEGA_OPENCLAW_ALLOW_INSECURE_HTTP", "1")
+    monkeypatch.setenv("OMEGA_OPENCLAW_TOKEN", "fixture")
+    factory = MagicMock()
+    monkeypatch.setattr(oc.requests, "Session", factory)
+    post = factory.return_value.__enter__.return_value.post
+    post.return_value = _Response(307, {}, headers={"Location": "http://other.example"})
+    with pytest.raises(oc.OpenClawError, match="307"):
+        oc._send_with_startup_retry("task", "wss://gw", "main")
+    post.assert_called_once()
+    assert post.call_args.kwargs["url"] == "https://gw/v1/responses"
+    assert post.call_args.kwargs["verify"] is True
+    assert post.call_args.kwargs["allow_redirects"] is False
 
 
 def test_request_target_prefers_the_proxy_and_sends_no_token(oc, monkeypatch):
@@ -235,8 +284,8 @@ def test_request_target_prefers_the_proxy_and_sends_no_token(oc, monkeypatch):
 def test_request_target_falls_back_to_a_direct_call_with_the_token(oc, monkeypatch):
     monkeypatch.setattr(oc, "config_get_by_key", lambda key, default=None: None)
     monkeypatch.setenv("OMEGA_OPENCLAW_TOKEN", "s3cret")
-    url, headers = oc._request_target("http://gw:18789")
-    assert url == "http://gw:18789" + oc.RESPONSES_PATH
+    url, headers = oc._request_target("https://gw:18789")
+    assert url == "https://gw:18789" + oc.RESPONSES_PATH
     assert headers == {"Authorization": "Bearer s3cret"}
 
 
