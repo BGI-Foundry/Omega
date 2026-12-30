@@ -88,11 +88,11 @@ Two things must still be true of the container, because the plugin is configured
 1. **Start it with `-g`**, which points Nginx's `/openclaw/` proxy at the stub and sets `openClawEnabled`/`openClawURL` - no `config/config.yaml` edit needed:
 
    ```bash
-   env TEST_SERVER_IP=172.17.0.1 OMEGA_OPENCLAW_TOKEN=<token> \
+   env TEST_SERVER_IP=172.17.0.1 OMEGA_OPENCLAW_TOKEN="<token>" OMEGA_OPENCLAW_ALLOW_INSECURE_HTTP=1 \
      ./scripts/omega start -s 0000 -p Test -t test -d omega:mock -g "http://172.17.0.1:18789"
    ```
 
-   Use the address the container reaches the host on: `172.17.0.1` under the default Docker bridge, `host.docker.internal` in CI. Starting the container by hand instead of through the script? Pass `openclaw_url=<gateway URL>` as a container argument, same as `openaiapi_url=` (see `entrypoint.sh`).
+   Use `172.17.0.1` under the default Docker bridge or `host.docker.internal` in CI. The HTTP exception is for the local stub only. With `docker run`, pass `-e OMEGA_OPENCLAW_ALLOW_INSECURE_HTTP=1` and supply `openclaw_url=<gateway URL>` as a container argument.
 
 2. **Export `OMEGA_OPENCLAW_TOKEN`.** The stub accepts exactly this value, so the tests fail if Nginx does not inject it. Nginx reads it before the agent's environment is scrubbed, which is also what gives `test_credentials_scrubbed_mock.py` a real token to catch a leak of - with the variable unset, that assertion passes without proving anything.
 
@@ -466,4 +466,4 @@ Loading a workflow again must not repeat its tools in the request to the LLM. An
 The workflow plugin lists the available workflows in the prompt with the `description` from the frontmatter of each `SKILL.md`, so the agent knows which workflow to load.
 
 - Mock answers: `send` for one ordinary turn.
-- Checks: the `REQUEST:` line that carries the turn holds an `<available_skills>` list with an entry for `test-workflow` and one for `research-workflow`, each starting with its frontmatter description.
+- Checks: the `REQUEST:` line that carries the turn holds an `<available_skills>` list with entries for `custom-skill-management`, `test-workflow`, and `research-workflow`, each starting with its frontmatter description.

@@ -112,8 +112,10 @@ Workflows are looked up in two directories:
   placed in the memory directory by default, so they survive container
   restarts and image updates. The directory is created on start if missing.
 
-A custom skill overrides the core skill with the same name. To change a core
-skill, copy its directory into `custom-skills` and edit the copy.
+A custom skill overrides the core skill with the same name, except protected
+core skills (such as `custom-skill-management`), which cannot be overridden. To
+change a non-protected core skill, copy its directory into `custom-skills` and
+edit the copy.
 
 New workflows put into `pluginWorkflowCustomSkillsDir` while the agent is
 running become available after the agent calls the `workflow-refresh-list`

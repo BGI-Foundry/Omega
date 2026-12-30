@@ -6,7 +6,9 @@
 !(import! &self ./src/loop)
 !(import! &self ./tests/lib/utils)
 
-(= (maxHistory) 30000)
+; Keep maxHistory at 0 to verify prepareToolHistory uses maxToolHistory instead.
+(= (maxHistory) 0)
+(= (maxToolHistory) 120000)
 (= (toolTurn $input $name $id $result)
    (let* (($call (py-call (.with_id (py-call (.with_name (py-call (providers.LLMToolCall)) $name)) $id)))
           ($calls (py-call (utils.listAppend (py-call (utils.listNew)) $call))))
@@ -24,7 +26,7 @@
 !(prepareToolHistory False)
 !(messagesAppend (llmRequestMessage role "user" content "continue"))
 !(change-state! &request (llmRequest (llmRequestMessage role "system" content "prompt")
-                                    (messagesGet) 6000 "medium" (py-call (utils.listNew))))
+                                    (messagesGet) 32768 "medium" (py-call (utils.listNew))))
 !(test (contains-text (py-call (.__repr__ (get-state &request))) "file-value") True)
 !(test (contains-text (py-call (.__repr__ (get-state &request))) "shell-value") True)
 
@@ -36,7 +38,7 @@
 !(prepareToolHistory True)
 !(messagesAppend (llmRequestMessage role "user" content "When will it arrive?"))
 !(change-state! &followup (llmRequest (llmRequestMessage role "system" content "prompt")
-                                     (messagesGet) 6000 "medium" (py-call (utils.listNew))))
+                                     (messagesGet) 32768 "medium" (py-call (utils.listNew))))
 !(test (contains-text (py-call (.__repr__ (get-state &followup))) "ORDER_42") True)
 !(test (contains-text (py-call (.__repr__ (get-state &followup))) "old-instructions") False)
 !(test (contains-text (py-call (.__repr__ (get-state &followup))) "When will it arrive?") True)

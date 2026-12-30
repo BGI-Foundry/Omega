@@ -17,9 +17,15 @@ This resolves the value through the Python configuration layer, using command-li
 | `maxNewInputLoops` | 50 | How many turns the agent keeps running after a new human message before idling. |
 | `maxWakeLoops` | 1 | Extra turns granted on each scheduled wake-up. |
 | `sleepInterval` | 1 (seconds) | Delay between loop iterations. |
-| `LLM` | `gpt-5.4` | Model identifier passed to the provider. |
-| `provider` | `Anthropic` | LLM provider — `Anthropic`, `OpenAI`, `ASICloud`, or `ASIOne`. |
-| `maxOutputToken` | 6000 | Output cap passed to the provider. |
+| `model` | *(provider default)* | Optional model override applied across providers; overrides the provider-specific `*_model` setting below. |
+| `provider` | `Anthropic` | LLM provider — `Anthropic`, `OpenAI`, `OpenRouter`, `OpenAIAPI`, `ASICloud`, `ASIOne`, or `Test`. |
+| `openaiapi_model` | `qwen3.5:9b` | Default model for `OpenAIAPI`. |
+| `asicloud_model` | `minimax/minimax-m3.1-flash` | Default model for `ASICloud`. |
+| `anthropic_model` | `claude-opus-4-8` | Default model for `Anthropic`. |
+| `openrouter_model` | `z-ai/glm-5.2` | Default model for `OpenRouter`. |
+| `openai_model` | `gpt-5.5` | Default model for `OpenAI`. |
+| `asione_model` | `asi1-ultra` | Default model for `ASIOne`. |
+| `maxOutputToken` | 32768 | Output cap passed to the provider (covers reasoning and tool-call JSON combined). |
 | `reasoningMode` | `medium` | Reasoning-effort hint passed to the provider. |
 | `supportsReasoningEffort` | `false` | **OpenAIAPI and ASICloud:** opt in to forwarding `reasoningMode` as `reasoning_effort` when the backend/model supports that parameter. An absent or false flag preserves the previous request shape. Other providers, including Anthropic, are unaffected. |
 | `wakeupInterval` | 600 (seconds) | How long idle before the next scheduled wake-up. |
@@ -66,7 +72,8 @@ Use `false` instead of `true` to disable forwarding explicitly.
 | `maxFeedback` | 50000 (chars) | Ceiling on a single tool call result text fed back into the prompt. |
 | `maxRecallItems` | 20 | Items returned by `query`. |
 | `maxEpisodeRecallLines` | 20 | Lines `episodes` returns on each side of the closest timestamp, up to 41 lines in all. |
-| `maxHistory` | 30000 (chars) | Applies separately to the tail of `memory/history.metta` in `HISTORY` and to older tool turns in `request.messages`. The latest turn uses `maxFeedback` per result. Only the final turn's calls and results carry over to a scheduled wake in `request.messages`. |
+| `maxHistory` | 50000 (chars) | Character limit for the tail of `memory/history.metta` loaded into `HISTORY`. |
+| `maxToolHistory` | 120000 (chars) | Character budget for older tool turns retained in `request.messages`. The latest turn uses `maxFeedback` per result. Only the final turn's calls and results carry over to a scheduled wake in `request.messages`. |
 | `memoryDirectory` | `./repos/Omega/memory` | Directory containing persistent memory files such as `history.metta`. |
 | `chromaDbPath` | `./chroma_db` | ChromaDB persistence directory used for memory backup and restore. |
 | `embeddingprovider` | `Local` | `Local` (Python-side model), or the id of a provider that serves an OpenAI-compatible `/embeddings` endpoint — `OpenAI` and `ASICloud` are known to. The gateway supplies that provider's key. |
@@ -180,7 +187,7 @@ loading commands, and workflow parameters.
 Any `configure`d parameter can be overridden at startup:
 
 ```bash
-metta run.metta provider=Anthropic LLM=claude-opus-4-6 commchannel=mattermost
+metta run.metta provider=Anthropic model=claude-opus-4-8 commchannel=mattermost
 ```
 
 Configuration values are resolved in this order: command-line `key=value`,

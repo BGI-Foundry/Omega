@@ -426,7 +426,7 @@ def pendingToolResults(messages):
 
 
 def retainToolHistory(messages, budget):
-    """Keep the latest tool turn intact. Only older turns count against maxHistory."""
+    """Keep the latest tool turn intact. Only older turns count against maxToolHistory."""
     budget = int(budget)
     turns = []
     end = len(messages)
