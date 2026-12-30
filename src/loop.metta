@@ -17,7 +17,7 @@
           (configure router none)  
           (configure provider none)   
           (configure routerCatalogFile none) 
-          (configure maxOutputToken 6000)
+          (configure maxOutputToken 32768)
           (configure reasoningMode medium)
           (configure wakeupInterval 600) ;600=10 minutes
           (configure showStartupVersion True)
@@ -81,7 +81,7 @@
 (= (prepareToolHistory $msgnew)
    (change-state! &messages_all
        (if $msgnew (py-call (providers.pendingToolResults (messagesGet)))
-           (py-call (providers.retainToolHistory (messagesGet) (maxHistory))))))
+           (py-call (providers.retainToolHistory (messagesGet) (maxToolHistory))))))
 
 ; Before idle, carry only this response's tool calls and results into the next wake.
 (= (beginToolResults)

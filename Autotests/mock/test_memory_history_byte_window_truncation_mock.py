@@ -17,8 +17,8 @@ from helpers import (
     send_prompt, wait_for_skill_call,
 )
 
-MAX_HISTORY_BYTES = 30000
-PADDING_BYTES = 35000  # >maxHistory so the early marker is guaranteed to fall out
+MAX_HISTORY_BYTES = 50000
+PADDING_BYTES = 55000  # >maxHistory so the early marker is guaranteed to fall out
 
 
 def history_file_size():
@@ -63,7 +63,7 @@ def test_memory_history_byte_window_truncation_mock(llm, comm):
             c.fail("send fired", "agent did not emit EARLY send")
         c.ok("send fired", f"reply={send_arg[:60]!r}")
 
-        c.step("verify EARLY marker is in last 30K bytes (still visible to HISTORY)")
+        c.step(f"verify EARLY marker is in last {MAX_HISTORY_BYTES} bytes (still visible to HISTORY)")
         time.sleep(3)
         if early_marker not in history_tail(MAX_HISTORY_BYTES):
             c.fail("early in tail",
@@ -118,7 +118,7 @@ def test_memory_history_byte_window_truncation_mock(llm, comm):
             c.fail("early on disk", "marker disappeared from file — eviction is wrong")
         c.ok("early on disk", f"{disk_hits} occurrence(s)")
 
-        c.step("verify EARLY marker is OUTSIDE last 30K bytes (evicted from HISTORY)")
+        c.step(f"verify EARLY marker is OUTSIDE last {MAX_HISTORY_BYTES} bytes (evicted from HISTORY)")
         tail = history_tail(MAX_HISTORY_BYTES)
         if early_marker in tail:
             c.fail("early evicted",

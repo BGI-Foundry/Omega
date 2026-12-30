@@ -70,7 +70,7 @@ SEND = (P.LLMTool().with_name("send").with_description("Send a message to the us
 
 
 def make_request(
-    max_tokens=6000,
+    max_tokens=32768,
     reasoning="medium",
     content="Write an empty line to /tmp/paths.txt",
 ):
@@ -83,7 +83,7 @@ def tool_call(call_id, name, arguments):
     return NS(id=call_id, type="function", function=NS(name=name, arguments=arguments))
 
 
-def chat_response(tool_calls, finish_reason, completion_tokens=6000, reasoning_tokens=6000,
+def chat_response(tool_calls, finish_reason, completion_tokens=32768, reasoning_tokens=32768,
                   response_id="chatcmpl-8f3a2c1d9e7b4a6c"):
     return NS(
         id=response_id,
@@ -301,10 +301,10 @@ def test_limit_notice_is_returned_by_each_provider(make, raw):
 
 
 @pytest.mark.parametrize("effort, max_tokens, want_budget, want_enabled", [
-    ("medium", 6000, 3000, True),
-    ("high", 6000, 4800, True),
+    ("medium", 32768, 16384, True),
+    ("high", 32768, 26214, True),
     ("medium", 120, 60, True),
-    ("none", 6000, 0, False),
+    ("none", 32768, 0, False),
 ])
 def test_asione_reasoning_budget(effort, max_tokens, want_budget, want_enabled):
     create = FakeCreate(chat_response([tool_call("call_1", "send", '{"content": "hi"}')], "tool_calls",
