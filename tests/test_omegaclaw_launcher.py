@@ -735,6 +735,44 @@ def _clean_token_environment(**tokens):
     return environment
 
 
+@pytest.mark.parametrize("flags, expected", [
+    (("-b", "enabled"), "enabled"),
+    (("-b", "disabled"), "disabled"),
+    (("-benabled",), "enabled"),
+    (("playwrightBrowserEnabled=disabled",), "disabled"),
+    (("-b", "enabled", "-b", "disabled"), "disabled"),
+])
+def test_browser_flag_passes_explicit_override(tmp_path, flags, expected):
+    env_default = "disabled" if expected == "enabled" else "enabled"
+    result = _run_launcher(
+        tmp_path, *flags, "-p", "ASICloud", memory_import=False,
+        environment_overrides={"OMEGA_playwrightBrowserEnabled": env_default},
+    )
+    assert result.returncode == 0, result.stderr
+    arguments = _docker_run_arguments(result.stdout)
+    assert [a for a in arguments if a.startswith("playwrightBrowserEnabled=")] == [
+        f"playwrightBrowserEnabled={expected}"
+    ]
+    assert "provider=ASICloud" in arguments
+
+
+def test_no_browser_flag_preserves_environment_and_yaml_precedence(tmp_path):
+    result = _run_launcher(tmp_path, memory_import=False,
+                           environment_overrides={"OMEGA_playwrightBrowserEnabled": "enabled"})
+    assert result.returncode == 0, result.stderr
+    arguments = _docker_run_arguments(result.stdout)
+    assert "OMEGA_playwrightBrowserEnabled" in arguments
+    assert not any(a.startswith("playwrightBrowserEnabled=") for a in arguments)
+
+
+@pytest.mark.parametrize("args", [("-b",), ("-b", "yes")])
+def test_browser_flag_rejects_missing_or_invalid_value(tmp_path, args):
+    result = _run_launcher(tmp_path, *args, memory_import=False)
+    assert result.returncode != 0
+    assert "-b requires" in result.stderr
+    assert "docker <rm>" not in result.stdout
+
+
 def test_noninteractive_start_passes_provider_model_and_key_without_a_catalog(tmp_path):
     result = _run_launcher(
         tmp_path, "-p", "Anthropic", "-m", "model-x", memory_import=False,
