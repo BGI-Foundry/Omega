@@ -15,6 +15,12 @@ RUN mkdir -p /plugin-requirements \
       cp -p "$declared" "/plugin-requirements/$plugin/requirements.txt"; \
     done
 
+RUN mkdir -p /runtime-hooks \
+ && for hook in /plugins/*/install-runtime.sh; do \
+      [ -f "$hook" ] || continue; \
+      cp "$hook" "/runtime-hooks/$(basename "$(dirname "$hook")").sh" || exit 1; \
+    done
+
 FROM scratch AS plugin-requirements
 
 COPY --from=plugin-requirements-collector /plugin-requirements /
@@ -113,7 +119,8 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     HF_HOME=/opt/huggingface \
-    SENTENCE_TRANSFORMERS_HOME=/opt/sentence_transformers
+    SENTENCE_TRANSFORMERS_HOME=/opt/sentence_transformers \
+    PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
@@ -147,6 +154,15 @@ RUN apt-get update \
 WORKDIR /PeTTa
 
 COPY --from=builder /usr/local /usr/local
+
+# Run trusted plugin setup after Python packages are available in the runtime image.
+RUN --mount=type=bind,from=plugin-requirements-collector,source=/runtime-hooks,target=/tmp/runtime-hooks \
+    for hook in /tmp/runtime-hooks/*.sh; do \
+      [ -f "$hook" ] || continue; \
+      sh -eu "$hook" || exit 1; \
+    done \
+ && rm -rf /var/lib/apt/lists/*
+
 COPY --from=builder /PeTTa /PeTTa
 COPY --from=builder /opt/huggingface /opt/huggingface
 COPY --from=builder /opt/sentence_transformers /opt/sentence_transformers
@@ -166,7 +182,8 @@ ENV IMPORT_KB_ON_START=0
 # Bring in the clean source tree and its version generated from Git metadata.
 COPY --from=versioned-source /omega-source ${OMEGA_DIR}
 
-RUN cp ${OMEGA_DIR}/run.metta /PeTTa/run.metta \
+RUN install -d -o 65534 -g 65534 -m 0700 "$PLAYWRIGHT_BROWSERS_PATH" \
+ && cp ${OMEGA_DIR}/run.metta /PeTTa/run.metta \
  && mkdir -p ${MEMORY_DIR}/chroma_db \
  && mkdir -p /memory-transfer \
  && ln -s ${MEMORY_DIR}/chroma_db ./chroma_db \

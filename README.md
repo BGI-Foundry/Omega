@@ -30,6 +30,21 @@ export TAG=v0.2.1
 curl -fsSL "https://github.com/BGI-Foundry/Omega/raw/refs/tags/$TAG/scripts/omega" | bash -s -- "singularitynet/omega:$TAG"
 ```
 
+Choose **yes** at the web browsing prompt to enable headless Chromium.
+The [Playwright plugin](plugins/playwright/README.md) lets Omega read, search and scroll one JavaScript-rendered page at a time.
+For non-interactive use, include the browser setting with your usual launcher options.
+```bash
+scripts/omega start -b enabled
+```
+
+Alternatively, set the environment variable before launching.
+```bash
+export OMEGA_playwrightBrowserEnabled=enabled
+```
+
+The container downloads Chromium on startup and reuses it on restart.
+Replacing the container requires a new download.
+
 To stop Omega using the launcher (with `TAG` set as above):
 ```bash
 curl -fsSL "https://github.com/BGI-Foundry/Omega/raw/refs/tags/$TAG/scripts/omega" | bash -s -- stop
@@ -141,6 +156,16 @@ python3 -m pip install --index-url https://download.pytorch.org/whl/cpu \
 Install Python dependencies — core's, and those of any plugin that declares its own:
 ```
 ./repos/Omega/scripts/install_dependencies.sh
+```
+
+For optional headless Chromium support, run this command in the active virtual environment.
+```bash
+python3 -m playwright install --with-deps --only-shell chromium
+```
+
+Then update the browser setting in `repos/Omega/config/config.yaml`.
+```yaml
+playwrightBrowserEnabled: enabled
 ```
 
 ### Configuration

@@ -332,6 +332,22 @@ def _choose_memory_export():
         print("Please enter y or n.")
 
 
+def _choose_browser(default):
+    choices = "Y/n" if default == "enabled" else "y/N"
+    while True:
+        answer = input(f"Enable web browsing for Omega? [{choices}]: ").strip().lower()
+        if not answer:
+            answer = "y" if default == "enabled" else "n"
+        if answer in ("y", "yes"):
+            print("Startup may take a little longer while Omega downloads the lightweight Chromium headless shell.")
+            return "enabled"
+        if answer in ("n", "no"):
+            return "disabled"
+        if answer == "q":
+            sys.exit(1)
+        print("Please enter y or n.")
+
+
 def _prompt_llm_token():
     while True:
         token = getpass.getpass("Please paste your LLM token and press ENTER or 'q' to exit: ").strip()
@@ -354,6 +370,7 @@ def config_run_omega(
     config_output,
     configured_memory_transfer_volume="omega-memory-transfer",
     configured_memory_export_enabled="0",
+    browser_default="disabled",
 ):
     print(" ")
     print("Welcome to Omega!")
@@ -372,6 +389,8 @@ def config_run_omega(
         "1" if configured_memory_export_enabled == "1" else _choose_memory_export()
     )
 
+    browser_enabled = _choose_browser(browser_default)
+
     f = config_output
     # Keep the default entry available for credentials and embedding setup.
     for key, value in default_selection.items():
@@ -386,6 +405,7 @@ def config_run_omega(
     _write_kv(f, "IMPORT_KB_ON_START", import_kb_on_start)
     _write_kv(f, "memory_transfer_volume_name", configured_memory_transfer_volume)
     _write_kv(f, "memory_export_enabled", memory_export_enabled)
+    _write_kv(f, "browser_enabled", browser_enabled)
     for key, value in channel_config.items():
         _write_kv(f, key, value)
 
@@ -393,16 +413,18 @@ if __name__ == "__main__":
     # Keep interactive output separate from the shell assignments captured by Bash.
     config_output = sys.stdout
     sys.stdout = sys.stderr
-    config_run_omega(config_output, *sys.argv[1:3])
+    config_run_omega(config_output, *sys.argv[1:4])
 PY
 
 # Capture only shell assignments; prompts remain visible on the terminal.
-local config_assignments
+local config_assignments browser_enabled
+local browser_default="${browser_option[0]:-${OMEGA_playwrightBrowserEnabled:-disabled}}"
 config_assignments="$(python3 "$tmp_py_file" \
-    "${memory_transfer_volume_name}" "${memory_export_enabled:-0}" </dev/tty)" || return 1
+    "${memory_transfer_volume_name}" "${memory_export_enabled:-0}" "${browser_default#*=}" </dev/tty)" || return 1
 # Every value is shell-quoted by _write_kv; no configuration is written to disk.
 eval "$config_assignments"
 unset config_assignments
+browser_option=("playwrightBrowserEnabled=$browser_enabled")
 ensure_channel_secret || return 1
 
 cat <<EOF
@@ -715,6 +737,8 @@ help() {
     echo -e "\t-g <OpenClaw Gateway url> enable the openclaw plugin against this Gateway"
     echo -e "\t              Pass the Gateway token via OMEGA_OPENCLAW_TOKEN"
     echo -e "\t              HTTP outside loopback requires OMEGA_OPENCLAW_ALLOW_INSECURE_HTTP=1"
+    echo -e "\t-b <browser> set web browsing to enabled or disabled (default disabled)"
+    echo -e "\t              Can also be set via OMEGA_playwrightBrowserEnabled."
     echo -e "\t-c <IRC channel> set IRC channel"
     echo -e "\t-t <channel type> set communication channel type: irc|telegram|slack|websocket|test"
     echo -e "\t-d <Docker image> set Docker image name (default omega:latest)"
@@ -764,6 +788,7 @@ options() {
     memory_import_only_vector=0
     memory_import_only_skills=0
     memory_export_enabled=0
+    browser_option=()
 
     if [[ "$#" -eq 0 ]]; then
         help
@@ -785,7 +810,8 @@ options() {
             -l?*) log_config_path=${1:2}; shift; continue;;
             -m?*) model=${1:2}; shift; continue;;
             -e?*) embedding_override=${1:2}; shift; continue;;
-            -s|-t|-p|-u|-g|-c|-d|-l|-m|-e|--memory-transfer-volume|--memory-import|--memory-mode)
+            -b?*) set -- -b "${1:2}" "${@:2}";;
+            -s|-t|-p|-u|-g|-b|-c|-d|-l|-m|-e|--memory-transfer-volume|--memory-import|--memory-mode)
                 require_option_value "${1}" "${2:-}" || return 1
                 ;;
         esac
@@ -795,6 +821,14 @@ options() {
             -p) provider=${2}; shift 2;;
             -u) openaiapi_url=${2}; shift 2;;
             -g) openclaw_url=${2}; shift 2;;
+            -b)
+                if [[ "$2" != enabled && "$2" != disabled ]]; then
+                    echo "-b requires enabled or disabled" >&2
+                    return 1
+                fi
+                browser_option=("playwrightBrowserEnabled=$2")
+                shift 2
+                ;;
             -c) IRC_channel=${2}; shift 2;;
             -d) image=${2}; shift 2;;
             -l) log_config_path=${2}; shift 2;;
@@ -819,6 +853,10 @@ options() {
             --memory-mode)
                 memory_import_mode="${2}"
                 shift 2
+                ;;
+            playwrightBrowserEnabled=enabled|playwrightBrowserEnabled=disabled)
+                browser_option=("$1")
+                shift
                 ;;
             --only-history)
                 memory_import_only_history=1
@@ -1335,7 +1373,8 @@ if sys.argv[1]:
             --security-opt no-new-privileges:true
             --init
             --add-host=host.docker.internal:host-gateway
-            --tmpfs /tmp:size=64m,mode=1777
+            --shm-size=1g
+            --tmpfs /tmp:size=1g,mode=1777
             --tmpfs /var/tmp:size=64m,mode=1777
             --tmpfs /run:size=16m,mode=755
             --volume omega-memory:/PeTTa/repos/Omega/memory
@@ -1346,6 +1385,7 @@ if sys.argv[1]:
             ${embedding_token_env[@]+"${embedding_token_env[@]}"}
             -e "TG_BOT_TOKEN=${TG_BOT_TOKEN:-}"
             -e "SL_BOT_TOKEN=${SL_BOT_TOKEN:-}"
+            -e OMEGA_playwrightBrowserEnabled
             -e "OMEGA_OPENCLAW_TOKEN=${OMEGA_OPENCLAW_TOKEN:-}"
             -e "OMEGA_OPENCLAW_ALLOW_INSECURE_HTTP=${OMEGA_OPENCLAW_ALLOW_INSECURE_HTTP:-0}"
             -e OMEGA_AUTH_SECRET="$OMEGA_AUTH_SECRET"
@@ -1353,6 +1393,7 @@ if sys.argv[1]:
             ${memory_import_env[@]+"${memory_import_env[@]}"}
             "$image"
             "commchannel=${commchannel}"
+            ${browser_option[@]+"${browser_option[@]}"}
             "${llm_options[@]}"
             "embeddingprovider=${embeddingprovider}"
             "securityPolicyPath=/PeTTa/repos/Omega/profile/policy.yaml"
