@@ -56,7 +56,7 @@ The loop calls `receive` itself:
 
 ### Notes / Limits
 - Delegates to `channels.commChannelReceive` in `src/channels.py`, which calls `receive` on the channel that the `commchannel` parameter selects (see [reference-plugin-api.md](./reference-plugin-api.md#communication-channel-integration)). The built-in channels implement it with their module's `getLastMessage`, for example `irc.getLastMessage`.
-- The loop treats an unchanged message as "no new input" via the `&prevmsg` state.
+- The loop treats every non-empty result as new input, even if the text equals the previous message. A channel must therefore return each message only once.
 
 ---
 

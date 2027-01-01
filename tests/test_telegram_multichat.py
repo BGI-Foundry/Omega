@@ -419,3 +419,23 @@ def test_invalid_unbind_does_not_block_following_update(monkeypatch):
     telegram._poll_loop()
     assert telegram._offset == 9
     assert telegram.getLastMessage() == "[101] [8] @alice: hello"
+
+
+def test_unchanged_edit_is_skipped(monkeypatch):
+    telegram = load_telegram(monkeypatch, auth_enabled=False)
+    message = {
+        "message_id": 7,
+        "text": "yes",
+        "chat": {"id": 1, "type": "private"},
+        "from": {"id": 1, "first_name": "Alice"},
+    }
+
+    telegram._process_update({"update_id": 1, "message": message})
+    assert telegram.getLastMessage().endswith("yes")
+
+    telegram._process_update({"update_id": 2, "edited_message": message})
+    assert telegram.getLastMessage() == ""
+
+    edited = {**message, "text": "no"}
+    telegram._process_update({"update_id": 3, "edited_message": edited})
+    assert telegram.getLastMessage().endswith("no")

@@ -17,6 +17,7 @@ mock/test_memory_chromadb_mock.py
 mock/test_memory_history_byte_window_truncation_mock.py
 mock/test_memory_history_mock.py
 mock/test_memory_missing_history_file_mock.py
+mock/test_repeated_user_message_mock.py
 mock/test_memory_pin_window_visibility_mock.py
 mock/test_openclaw_delegate_mock.py
 mock/test_pin_invisible_within_iteration_mock.py

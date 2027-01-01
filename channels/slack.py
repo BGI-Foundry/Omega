@@ -464,7 +464,12 @@ def _poll_channel(channel_id):
                     file_info.append(f"[ATTACHMENT: {name} | {mime} | {size} bytes | {url}]")
                     if url:
                         if size <= SL_MAX_FILE_SIZE_BYTES:
-                            file_data = _download_file(url, timeout=30)
+                            try:
+                                file_data = _download_file(url, timeout=30)
+                            except Exception as exc:
+                                # One bad file must not stop the offset from advancing.
+                                logger.warning(f"Slack file download failed: {name}: {exc}")
+                                file_data = None
                             if file_data:
                                 try:
                                     tmp_path = _save_attachment(name, file_data)
